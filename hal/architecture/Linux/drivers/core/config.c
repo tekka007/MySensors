@@ -61,11 +61,10 @@ int config_parse(const char *config_file)
 	conf.soft_serial_key = NULL;
 	conf.aes_key = NULL;
 
-	while (fgets(buf, 1024, fptr)) {
-		if (buf[0] != '#' && buf[0] != 10 && buf[0] != 13) {
-			while (buf[strlen(buf)-1] == 10 || buf[strlen(buf)-1] == 13) {
-				buf[strlen(buf)-1] = 0;
-			}
+	while (fgets(buf, sizeof(buf), fptr)) {
+		// strip trailing CR/LF
+		buf[strcspn(buf, "\r\n")] = 0;
+		if (buf[0] != '#' && buf[0] != 0) {
 
 			if (!strncmp(buf, "verbose=", 8)) {
 				char *verbose = NULL;

@@ -43,7 +43,7 @@ EthernetClient::EthernetClient(int sock) : _sock(sock)
 
 int EthernetClient::connect(const char* host, uint16_t port)
 {
-	struct addrinfo hints, *servinfo, *localinfo, *p;
+	struct addrinfo hints, *servinfo, *localinfo = NULL, *p;
 	int rv;
 	char s[INET6_ADDRSTRLEN];
 	char port_str[6];
@@ -55,14 +55,15 @@ int EthernetClient::connect(const char* host, uint16_t port)
 	hints.ai_family = AF_UNSPEC;
 	hints.ai_socktype = SOCK_STREAM;
 
-	sprintf(port_str, "%hu", port);
+	(void)snprintf(port_str, sizeof(port_str), "%hu", port);
 	if ((rv = getaddrinfo(host, port_str, &hints, &servinfo)) != 0) {
 		logError("getaddrinfo: %s\n", gai_strerror(rv));
 		return -1;
 	}
 	if (use_bind) {
-		if ((rv = getaddrinfo(_srcip.toString().c_str(), port_str, &hints, &localinfo)) != 0) {
+		if ((rv = getaddrinfo(_srcip.toString().c_str(), NULL, &hints, &localinfo)) != 0) {
 			logError("getaddrinfo: %s\n", gai_strerror(rv));
+			freeaddrinfo(servinfo);
 			return -1;
 		}
 	}
@@ -79,7 +80,8 @@ int EthernetClient::connect(const char* host, uint16_t port)
 			if (::bind(_sock, localinfo->ai_addr, localinfo->ai_addrlen) == -1) {
 				close();
 				logError("bind: %s\n", strerror(errno));
-				return -1;
+				p = NULL;
+				break;
 			}
 		}
 
@@ -94,15 +96,26 @@ int EthernetClient::connect(const char* host, uint16_t port)
 
 	if (p == NULL) {
 		logError("failed to connect\n");
+		freeaddrinfo(servinfo);
+		if (localinfo != NULL) {
+			freeaddrinfo(localinfo);
+		}
 		return -1;
 	}
 
-	void *addr = &(((struct sockaddr_in*)p->ai_addr)->sin_addr);
-	inet_ntop(p->ai_family, addr, s, sizeof s);
+	void *addr;
+	if (p->ai_family == AF_INET6) {
+		addr = &(((struct sockaddr_in6*)p->ai_addr)->sin6_addr);
+	} else {
+		addr = &(((struct sockaddr_in*)p->ai_addr)->sin_addr);
+	}
+	if (inet_ntop(p->ai_family, addr, s, sizeof s) == NULL) {
+		s[0] = '\0';
+	}
 	logDebug("connected to %s\n", s);
 
 	freeaddrinfo(servinfo); // all done with this structure
-	if (use_bind) {
+	if (localinfo != NULL) {
 		freeaddrinfo(localinfo); // all done with this structure
 	}
 
@@ -121,15 +134,18 @@ size_t EthernetClient::write(uint8_t b)
 
 size_t EthernetClient::write(const uint8_t *buf, size_t size)
 {
-	int bytes = 0;
+	size_t bytes = 0;
 
 	if (_sock == -1) {
 		return 0;
 	}
 
 	while (size > 0) {
-		int rc = send(_sock, buf + bytes, size, MSG_NOSIGNAL | MSG_DONTWAIT);
-		if (rc == -1) {
+		const ssize_t rc = send(_sock, buf + bytes, size, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (rc == -1 && errno == EINTR) {
+			continue;
+		}
+		if (rc <= 0) {
 			logError("send: %s\n", strerror(errno));
 			close();
 			break;
@@ -167,7 +183,7 @@ int EthernetClient::available()
 int EthernetClient::read()
 {
 	uint8_t b;
-	if ( recv(_sock, &b, 1, MSG_DONTWAIT) > 0 ) {
+	if (_sock != -1 && recv(_sock, &b, 1, MSG_DONTWAIT) > 0 ) {
 		// recv worked
 		return b;
 	} else {
@@ -178,6 +194,9 @@ int EthernetClient::read()
 
 int EthernetClient::read(uint8_t *buf, size_t bytes)
 {
+	if (_sock == -1) {
+		return -1;
+	}
 	return recv(_sock, buf, bytes, MSG_DONTWAIT);
 }
 
@@ -185,7 +204,7 @@ int EthernetClient::peek()
 {
 	uint8_t b;
 
-	if (recv(_sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) > 0) {
+	if (_sock != -1 && recv(_sock, &b, 1, MSG_PEEK | MSG_DONTWAIT) > 0) {
 		return b;
 	} else {
 		return -1;

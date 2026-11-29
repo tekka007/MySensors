@@ -105,8 +105,9 @@ void logClose(void)
 	}
 
 	if (_log_pipe) {
-		if (_log_pipe_fd > 0) {
+		if (_log_pipe_fd >= 0) {
 			close(_log_pipe_fd);
+			_log_pipe_fd = -1;
 		}
 		/* remove the FIFO */
 		unlink(_log_pipe_file);
@@ -125,21 +126,27 @@ void logClose(void)
 
 void vlog(int level, const char *fmt, va_list args)
 {
-	if (_log_level < level) {
+	va_list ap;
+
+	if (level < LOG_EMERG || _log_level < level) {
 		return;
 	}
 
+	// Note: a va_list can only be traversed once, use a fresh copy for each output
 	if (!_log_quiet || _log_file_fp != NULL) {
 		/* Get current time */
 		time_t t = time(NULL);
-		struct tm *lt = localtime(&t);
-
-		char date[16];
-		date[strftime(date, sizeof(date), "%b %d %H:%M:%S", lt)] = '\0';
+		struct tm lt;
+		char date[16] = "";
+		if (localtime_r(&t, &lt) != NULL) {
+			date[strftime(date, sizeof(date), "%b %d %H:%M:%S", &lt)] = '\0';
+		}
 
 		if (_log_file_fp != NULL) {
 			fprintf(_log_file_fp, "%s %-5s ", date, _log_level_names[level]);
-			vfprintf(_log_file_fp, fmt, args);
+			va_copy(ap, args);
+			vfprintf(_log_file_fp, fmt, ap);
+			va_end(ap);
 			fflush(_log_file_fp);
 		}
 
@@ -147,29 +154,34 @@ void vlog(int level, const char *fmt, va_list args)
 #ifdef LOG_DISABLE_COLOR
 			(void)_log_level_colors;
 			fprintf(stderr, "%s %-5s ", date, _log_level_names[level]);
-			vfprintf(stderr, fmt, args);
 #else
 			fprintf(stderr, "%s %s%-5s\x1b[0m ", date, _log_level_colors[level], _log_level_names[level]);
-			vfprintf(stderr, fmt, args);
 #endif
+			va_copy(ap, args);
+			vfprintf(stderr, fmt, ap);
+			va_end(ap);
 		}
 	}
 
 	if (_log_syslog) {
-		vsyslog(level, fmt, args);
+		va_copy(ap, args);
+		vsyslog(level, fmt, ap);
+		va_end(ap);
 	}
 
 	if (_log_pipe) {
 		if (_log_pipe_fd < 0) {
 			_log_pipe_fd = open(_log_pipe_file, O_WRONLY | O_NONBLOCK);
 		}
-		if (_log_pipe_fd > 0) {
-			if (vdprintf(_log_pipe_fd, fmt, args) < 0) {
+		if (_log_pipe_fd >= 0) {
+			va_copy(ap, args);
+			const int ret = vdprintf(_log_pipe_fd, fmt, ap);
+			va_end(ap);
+			if (ret < 0) {
 				close(_log_pipe_fd);
 				_log_pipe_fd = -1;
 			}
 		}
-
 	}
 }
 
