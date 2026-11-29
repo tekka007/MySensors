@@ -22,9 +22,25 @@
 #include "MyProtocol.h"
 #include "MyHelperFunctions.h"
 #include <string.h>
+#include <ctype.h>
 
 char _fmtBuffer[MY_GATEWAY_MAX_SEND_LENGTH];
 char _convBuffer[MAX_PAYLOAD_SIZE * 2 + 1];
+
+// Decode a hex string into a binary buffer. Decoding stops at the first non-hex character,
+// at the end of the input (len characters or null terminator) or when the buffer is full.
+// Returns the number of decoded bytes.
+static uint8_t protocolH2B(const char *hex, size_t len, uint8_t *buffer, const uint8_t bufferSize)
+{
+	uint8_t blen = 0;
+	while (len >= 2u && blen < bufferSize && isxdigit((unsigned char)hex[0]) &&
+	        isxdigit((unsigned char)hex[1])) {
+		buffer[blen++] = (uint8_t)((convertH2I(hex[0]) << 4) | convertH2I(hex[1]));
+		hex += 2;
+		len -= 2u;
+	}
+	return blen;
+}
 
 bool protocolSerial2MyMessage(MyMessage &message, char *inputString)
 {
@@ -66,22 +82,15 @@ bool protocolSerial2MyMessage(MyMessage &message, char *inputString)
 	} else if (command == C_STREAM) {
 		// stream payload
 		uint8_t bvalue[MAX_PAYLOAD_SIZE];
-		uint8_t blen = 0;
-		while (*str) {
-			uint8_t val;
-			val = convertH2I(*str++) << 4;
-			val += convertH2I(*str++);
-			bvalue[blen] = val;
-			blen++;
-		}
+		const uint8_t blen = protocolH2B(str, strlen(str), bvalue, sizeof(bvalue));
 		message.set(bvalue, blen);
 	} else {
 		// regular payload
 		char *value = str;
 		// Remove trailing carriage return and newline character (if it exists)
-		const uint8_t lastCharacter = strlen(value) - 1;
-		if (value[lastCharacter] == '\r' || value[lastCharacter] == '\n') {
-			value[lastCharacter] = '\0';
+		const size_t valueLength = strlen(value);
+		if (valueLength > 0u && (value[valueLength - 1u] == '\r' || value[valueLength - 1u] == '\n')) {
+			value[valueLength - 1u] = '\0';
 		}
 		message.set(value);
 	}
@@ -115,7 +124,13 @@ bool protocolMQTT2MyMessage(MyMessage &message, char *topic, uint8_t *payload,
 	message.setSender(GATEWAY_ADDRESS);
 	message.setLast(GATEWAY_ADDRESS);
 	message.setEcho(false);
-	for (str = strtok_r(topic + strlen(MY_MQTT_SUBSCRIBE_TOPIC_PREFIX) + 1, "/", &p);
+	// topic must start with "<MY_MQTT_SUBSCRIBE_TOPIC_PREFIX>/"
+	const size_t prefixLength = strlen(MY_MQTT_SUBSCRIBE_TOPIC_PREFIX);
+	if (topic == NULL || strncmp(topic, MY_MQTT_SUBSCRIBE_TOPIC_PREFIX, prefixLength) != 0 ||
+	        topic[prefixLength] != '/') {
+		return false;
+	}
+	for (str = strtok_r(topic + prefixLength + 1, "/", &p);
 	        str && index < 5;
 	        str = strtok_r(NULL, "/", &p), index++
 	    ) {
@@ -134,15 +149,9 @@ bool protocolMQTT2MyMessage(MyMessage &message, char *topic, uint8_t *payload,
 			message.setCommand(command);
 			// Add payload
 			if (command == C_STREAM) {
+				// payload is not null terminated, use length
 				uint8_t bvalue[MAX_PAYLOAD_SIZE];
-				uint8_t blen = 0;
-				while (*payload) {
-					uint8_t val;
-					val = convertH2I(*payload++) << 4;
-					val += convertH2I(*payload++);
-					bvalue[blen] = val;
-					blen++;
-				}
+				const uint8_t blen = protocolH2B((const char *)payload, length, bvalue, sizeof(bvalue));
 				message.set(bvalue, blen);
 			} else {
 				// terminate string

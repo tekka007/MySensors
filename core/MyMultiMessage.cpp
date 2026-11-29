@@ -118,7 +118,7 @@ bool MyMultiMessage::set(uint8_t messageType, uint8_t sensor, int16_t value)
 	if (b == NULL) {
 		return false;
 	}
-	b->uiValue = value;
+	b->iValue = value;
 	return true;
 }
 
@@ -169,11 +169,31 @@ bool MyMultiMessage::setBattery(uint8_t value)
 
 bool MyMultiMessage::getNext(MyMessage &m)
 {
-	uint8_t size = GET_LENGTH(_msg->version_length);
-	uint8_t type;
+	// getLength() limits the length field to MAX_PAYLOAD_SIZE, i.e. we never read beyond data[]
+	const uint8_t size = _msg->getLength();
 
-	blob *b;
-	if (_offset >= size) {
+	// an entry needs at least the 3 header bytes plus one value byte
+	if (_offset + 4u > size) {
+		return false;
+	}
+
+	const blob *b = (const blob *)(_msg->data + _offset);
+	const uint8_t type = GET_PAYLOAD_TYPE(b->command_echo_payload);
+	uint8_t entrySize;
+	if (type == P_BYTE) {
+		entrySize = 4u;
+	} else if (type == P_UINT16 || type == P_INT16) {
+		entrySize = 5u;
+	} else if (type == P_ULONG32 || type == P_LONG32) {
+		entrySize = 7u;
+	} else if (type == P_FLOAT32) {
+		entrySize = 8u;
+	} else {
+		// unknown payload type
+		return false;
+	}
+	if (_offset + entrySize > size) {
+		// truncated entry
 		return false;
 	}
 
@@ -181,41 +201,26 @@ bool MyMultiMessage::getNext(MyMessage &m)
 	m.sender = _msg->sender;
 	m.destination = _msg->destination;
 	m.version_length = _msg->version_length;
-
-	b = (blob *)(_msg->data + _offset);
 	m.type = b->type;
 	m.sensor = b->sensor;
-
-	type = GET_PAYLOAD_TYPE(b->command_echo_payload);
 	m.command_echo_payload = b->command_echo_payload;
 
 	if (type == P_BYTE) {
 		m.bValue = b->bValue;
-		_offset += 4;
-		return true;
 	} else if (type == P_UINT16) {
 		m.uiValue = b->uiValue;
-		_offset += 5;
-		return true;
 	} else if (type == P_INT16) {
 		m.iValue = b->iValue;
-		_offset += 5;
-		return true;
 	} else if (type == P_ULONG32) {
 		m.ulValue = b->ulValue;
-		_offset += 7;
-		return true;
 	} else if (type == P_LONG32) {
 		m.lValue = b->lValue;
-		_offset += 7;
-		return true;
-	} else if (type == P_FLOAT32) {
+	} else {
 		m.fValue = b->fValue;
 		m.fPrecision = b->fPrecision;
-		_offset += 8;
-		return true;
 	}
-	return false;
+	_offset += entrySize;
+	return true;
 }
 
 void MyMultiMessage::reset()

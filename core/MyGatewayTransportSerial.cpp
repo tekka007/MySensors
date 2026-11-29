@@ -21,7 +21,6 @@
 #include "MyProtocol.h"
 #include "MyGatewayTransport.h"
 #include "MyMessage.h"
-#include "MyProtocol.h"
 
 // global variables
 extern MyMessage _msgTmp;
