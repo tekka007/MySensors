@@ -200,13 +200,18 @@ static void SX126x_handle()
 			}
 
 			//Reception done
-			if (irqStatus & SX126x_IRQ_RX_DONE) {
+			if ((irqStatus & SX126x_IRQ_RX_DONE) && (irqStatus & SX126x_IRQ_CRC_ERROR)) {
+				SX126x_DEBUG(PSTR("!SX126x:IRQ:CRC ERROR\n"));
+			} else if (irqStatus & SX126x_IRQ_RX_DONE) {
 				sx126x_rxBufferStatus_t bufferStatus;
 				sx126x_packetStatus_t packetStatus;
 				SX126x_readCommand(SX126x_GET_RXBUFFERSTATUS, bufferStatus.values, 2);
 				bufferStatus.fields.payloadLength = min(bufferStatus.fields.payloadLength,
 				                                        (uint8_t)SX126x_MAX_PACKET_LEN);
-				SX126x.currentPacket.payloadLen = bufferStatus.fields.payloadLength - SX126x_HEADER_LEN;
+				// a packet shorter than the header is invalid: do not evaluate the (stale) header
+				const bool validLength = bufferStatus.fields.payloadLength >= SX126x_HEADER_LEN;
+				SX126x.currentPacket.payloadLen = validLength ? bufferStatus.fields.payloadLength -
+				                                  SX126x_HEADER_LEN : 0u;
 				SX126x_readBuffer(
 				    bufferStatus.fields.startPointer,
 				    SX126x.currentPacket.data,
@@ -214,7 +219,7 @@ static void SX126x_handle()
 				SX126x_readCommand(SX126x_GET_PACKETSTATUS, packetStatus.values, 3);
 				SX126x.currentPacket.RSSI = SX126x_RSSItoInternal(-packetStatus.fields.rawRssiPkt / 2);
 				SX126x.currentPacket.SNR = packetStatus.fields.rawSnrPkt;
-				if ((SX126x.currentPacket.header.version >= SX126x_MIN_PACKET_HEADER_VERSION) &&
+				if (validLength && (SX126x.currentPacket.header.version >= SX126x_MIN_PACKET_HEADER_VERSION) &&
 				        (SX126x_PROMISCUOUS || SX126x.currentPacket.header.recipient == SX126x.address ||
 				         SX126x.currentPacket.header.recipient == SX126x_BROADCAST_ADDRESS)) {
 					// Message for us
@@ -294,7 +299,7 @@ static void SX126x_sleep(void)
 static bool SX126x_txPower(sx126x_powerLevel_t power)
 {
 	sx126x_paSettings_t paSettings = {};
-#if (SX126x_VARIANT == 1)
+#if (MY_SX126x_VARIANT == 1)
 	paSettings.fields.hpMax = 0x00;
 	paSettings.fields.deviceSel = 0x01;
 	if (power >= 15) {
@@ -307,8 +312,9 @@ static bool SX126x_txPower(sx126x_powerLevel_t power)
 	} else if (power <= -3) {
 		power = -3;
 	}
+	power = constrain(power, MY_SX126x_MIN_POWER_LEVEL_DBM, MY_SX126x_MAX_POWER_LEVEL_DBM);
 	SX126x_sendRegister(SX126x_REG_OCP, 0x18); // 80mA over current protection
-#elif (SX126xVARIANT == 2)
+#elif (MY_SX126x_VARIANT == 2)
 	paSettings.fields.deviceSel = 0x00;
 	power = constrain(power, -9, 22);
 	power = constrain(power, MY_SX126x_MIN_POWER_LEVEL_DBM, MY_SX126x_MAX_POWER_LEVEL_DBM);
@@ -316,6 +322,8 @@ static bool SX126x_txPower(sx126x_powerLevel_t power)
 	paSettings.fields.paDutyCycle = 0x04;
 	paSettings.fields.hpMax = 0x07;
 	SX126x_sendRegister(SX126x_REG_OCP, 0x38); // 160mA over current protection
+#else
+#error MY_SX126x_VARIANT must be 1 (SX1261) or 2 (SX1262)
 #endif
 
 	SX126x_sendCommand(SX126x_SET_PACONFIG, paSettings.values, 4);
@@ -490,7 +498,7 @@ static bool SX126x_sendWithRetry(const uint8_t recipient, const void *buffer,
 			return true;
 		}
 		uint32_t start = hwMillis();
-		while (hwMillis() < start + SX126x_RETRY_TIMEOUT_MS) {
+		while (hwMillis() - start < SX126x_RETRY_TIMEOUT_MS) {
 			SX126x_handle();
 			if (SX126x.ackReceived) {
 				SX126x.ackReceived = false;

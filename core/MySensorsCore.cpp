@@ -395,7 +395,7 @@ bool present(const uint8_t childSensorId, const mysensors_sensor_t sensorType,
 {
 	return _sendRoute(build(_msgTmp, GATEWAY_ADDRESS, childSensorId, C_PRESENTATION,
 	                        static_cast<uint8_t>(sensorType),
-	                        requestEcho).set(childSensorId == NODE_SENSOR_ID ? F(" MYSENSORS_LIBRARY_VERSION "): description));
+	                        requestEcho).set(childSensorId == NODE_SENSOR_ID ? F(MYSENSORS_LIBRARY_VERSION) : description));
 }
 #endif
 
@@ -684,14 +684,20 @@ int8_t _sleep(const uint32_t sleepingMS, const bool smartSleep, const uint8_t in
 #if defined(MY_OTA_FIRMWARE_FEATURE)
 	while (isFirmwareUpdateOngoing() && sleepingTimeMS) {
 		CORE_DEBUG(PSTR("!MCO:SLP:FWUPD\n"));	// sleeping not possible, FW update ongoing
-		wait(1000ul);
-		sleepingTimeMS = sleepingTimeMS >= 1000ul ? sleepingTimeMS - 1000ul : 1000ul;
+		const uint32_t waitMS = sleepingTimeMS >= 1000ul ? 1000ul : sleepingTimeMS;
+		wait(waitMS);
+		sleepingTimeMS -= waitMS;
+	}
+	if (sleepingMS && !sleepingTimeMS) {
+		// the FW update used up the requested sleeping time: do not call hwSleep(0), which would
+		// sleep until an interrupt occurs (possibly forever)
+		return MY_SLEEP_NOT_POSSIBLE;
 	}
 #endif // MY_OTA_FIRMWARE_FEATURE
 	if (smartSleep) {
 		// sleeping time left?
 		if (sleepingTimeMS > 0 && sleepingTimeMS < ((uint32_t)MY_SMART_SLEEP_WAIT_DURATION_MS)) {
-			wait(sleepingMS);
+			wait(sleepingTimeMS);	// remaining time only, part may already be spent above
 			CORE_DEBUG(PSTR("!MCO:SLP:NTL\n"));	// sleeping not possible, no time left
 			return MY_SLEEP_NOT_POSSIBLE;
 		}

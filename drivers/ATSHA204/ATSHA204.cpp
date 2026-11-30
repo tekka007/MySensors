@@ -242,8 +242,10 @@ static uint8_t sha204c_send_and_receive(uint8_t *tx_buffer, uint8_t rx_size, uin
 	uint8_t status_byte;
 	uint8_t count = tx_buffer[SHA204_BUFFER_POS_COUNT];
 	uint8_t count_minus_crc = count - SHA204_CRC_SIZE;
-	uint16_t execution_timeout_us = (uint16_t) (execution_timeout * 1000) + SHA204_RESPONSE_TIMEOUT;
-	volatile uint16_t timeout_countdown;
+	// 32bit: execution_timeout (ms) * 1000 exceeds 16bit int / uint16_t for most commands
+	const uint32_t execution_timeout_us = (uint32_t)execution_timeout * 1000ul +
+	                                      SHA204_RESPONSE_TIMEOUT;
+	volatile uint32_t timeout_countdown;
 
 	// Append CRC.
 	sha204c_calculate_crc(count_minus_crc, tx_buffer, tx_buffer + count_minus_crc);

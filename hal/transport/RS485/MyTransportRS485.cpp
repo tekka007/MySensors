@@ -352,8 +352,12 @@ bool transportSanityCheck(void)
 uint8_t transportReceive(void* data)
 {
 	if (_packet_received) {
-		memcpy(data,_data,_packet_len);
 		_packet_received = false;
+		// data points to a MyMessage, never copy more than MAX_MESSAGE_SIZE bytes
+		if (_packet_len > MAX_MESSAGE_SIZE) {
+			return (0);
+		}
+		(void)memcpy(data, _data, _packet_len);
 		return _packet_len;
 	} else {
 		return (0);

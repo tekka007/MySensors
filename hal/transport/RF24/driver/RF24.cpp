@@ -72,6 +72,10 @@ LOCAL uint8_t RF24_spiMultiByteTransfer(const uint8_t cmd, uint8_t *buf, uint8_t
 #ifdef __linux__
 	uint8_t *prx = RF24_spi_rxbuff;
 	uint8_t *ptx = RF24_spi_txbuff;
+	if (len > sizeof(RF24_spi_txbuff) - 1u) {
+		// never exceed the SPI buffers (max payload is 32 bytes)
+		len = sizeof(RF24_spi_txbuff) - 1u;
+	}
 	uint8_t size = len + 1; // Add register value to transmit buffer
 
 	*ptx++ = cmd;

@@ -49,13 +49,15 @@ Print::printf(const char *format, ...)
 	va_start(arg, format);
 	char temp[64];
 	char* buffer = temp;
-	size_t len = vsnprintf(temp, sizeof(temp), format, arg);
+	const int ret = vsnprintf(temp, sizeof(temp), format, arg);
 	va_end(arg);
+	if (ret < 0) {
+		// encoding error: a negative value converted to size_t would be huge
+		return 0;
+	}
+	size_t len = static_cast<size_t>(ret);
 	if (len > sizeof(temp) - 1) {
 		buffer = new char[len + 1];
-		if (!buffer) {
-			return 0;
-		}
 		va_start(arg, format);
 		vsnprintf(buffer, len + 1, format, arg);
 		va_end(arg);

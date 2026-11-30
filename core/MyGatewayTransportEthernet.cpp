@@ -374,9 +374,13 @@ bool gatewayTransportAvailable(void)
 #if defined(MY_USE_UDP)
 	int packet_size = _ethernetServer.parsePacket();
 
-	if (packet_size) {
-		_ethernetServer.read(inputString.string, MY_GATEWAY_MAX_RECEIVE_LENGTH);
-		inputString.string[packet_size] = 0;
+	if (packet_size > 0) {
+		// read at most MY_GATEWAY_MAX_RECEIVE_LENGTH - 1 bytes to leave room for the null terminator
+		const int bytesRead = _ethernetServer.read(inputString.string, MY_GATEWAY_MAX_RECEIVE_LENGTH - 1);
+		if (bytesRead <= 0) {
+			return false;
+		}
+		inputString.string[bytesRead] = 0;
 		GATEWAY_DEBUG(PSTR("GWT:TSA:UDP MSG=%s\n"), inputString.string);
 		const bool ok = protocolSerial2MyMessage(_ethernetMsg, inputString.string);
 		if (ok) {

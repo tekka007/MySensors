@@ -53,10 +53,11 @@ char* itoa(int value, char* result, int base)
 	}
 
 	char* out = result;
-	int quotient = abs(value);
+	// unsigned magnitude: abs(INT_MIN) overflows and would index the digit table with a negative value
+	unsigned quotient = value < 0 ? 0u - (unsigned)value : (unsigned)value;
 
 	do {
-		const int tmp = quotient / base;
+		const unsigned tmp = quotient / base;
 		*out = "0123456789abcdef"[quotient - (tmp * base)];
 		++out;
 		quotient = tmp;
@@ -110,10 +111,11 @@ char* ltoa(long value, char* result, int base)
 	}
 
 	char* out = result;
-	long quotient = abs(value);
+	// unsigned magnitude: abs() is the int version and abs(LONG_MIN) overflows
+	unsigned long quotient = value < 0 ? 0ul - (unsigned long)value : (unsigned long)value;
 
 	do {
-		const long tmp = quotient / base;
+		const unsigned long tmp = quotient / base;
 		*out = "0123456789abcdef"[quotient - (tmp * base)];
 		++out;
 		quotient = tmp;

@@ -1255,7 +1255,7 @@
  * If not set, sx1262 is selected
  */
 #if !defined(MY_SX126x_VARIANT)
-#define MY_SX126x_VARIANT (1)
+#define MY_SX126x_VARIANT (2)
 #endif
 
 /**
@@ -1292,17 +1292,18 @@
 
 /**
  * @def MY_SX126x_MAX_POWER_LEVEL_DBM
- * @brief Sets the maximum allowable output power level. Default: 13dBm (20mW)
+ * @brief Sets the maximum allowable output power level. Default: 14dBm (25mW)
  *
- * Please check local regulations!
+ * The default matches the typical limit for 868MHz in the EU. Please check local regulations
+ * before raising it (the SX1262 supports up to 22dBm, the SX1261 up to 14dBm).
  */
 #ifndef MY_SX126x_MAX_POWER_LEVEL_DBM
-#define MY_SX126x_MAX_POWER_LEVEL_DBM (20)
+#define MY_SX126x_MAX_POWER_LEVEL_DBM (14)
 #endif
 
 /**
  * @def MY_SX126x_MIN_POWER_LEVEL_DBM
- * @brief Sets the minimum output power level. Used in ATC. Default: 0dBm (0.5mW)
+ * @brief Sets the minimum output power level. Used in ATC. Default: -3dBm (0.5mW)
  */
 #ifndef MY_SX126x_MIN_POWER_LEVEL_DBM
 #define MY_SX126x_MIN_POWER_LEVEL_DBM (-3)

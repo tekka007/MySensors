@@ -186,8 +186,12 @@ void hwWriteConfigBlock(void *buffer, const void *pos, size_t length)
 
 bool hwUniqueID(unique_id_t *uniqueID)
 {
-	BoardGetUniqueId(reinterpret_cast<uint8_t *>(uniqueID));
-	(void)memset(reinterpret_cast<uint8_t *>(uniqueID) + 8, MY_HWID_PADDING_BYTE, 8);
+	// getID() (64 bit chip ID) is the public core API; BoardGetUniqueId() is only declared by
+	// current CubeCell cores and no longer provided by the core library (link error)
+	const uint64_t chipId = getID();
+	(void)memcpy(reinterpret_cast<uint8_t *>(uniqueID), &chipId, sizeof(chipId));
+	(void)memset(reinterpret_cast<uint8_t *>(uniqueID) + sizeof(chipId), MY_HWID_PADDING_BYTE,
+	             sizeof(unique_id_t) - sizeof(chipId));
 	return true;
 }
 
@@ -214,5 +218,9 @@ uint16_t hwFreeMem(void)
 
 void hwRandomNumberInit(void)
 {
-	srand(HW_GetRandomSeed());
+	// No hardware RNG is accessible here (the SX1262 RNG belongs to the radio driver) and
+	// HW_GetRandomSeed() is no longer provided by the core library. Like the former ID based
+	// seed, this is weak: chip ID diversifies devices, micros() adds start-up timing jitter.
+	const uint64_t chipId = getID();
+	randomSeed((uint32_t)(chipId ^ (chipId >> 32)) ^ (uint32_t)micros());
 }

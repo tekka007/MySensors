@@ -829,7 +829,7 @@ void transportProcessMessage(void)
 #endif //defined(MY_OTA_LOG_RECEIVER_FEATURE)
 #if defined(MY_GATEWAY_FEATURE)
 		// Hand over message to controller
-		if (_msg.getType() == V_MULTI_MESSAGE) {
+		if (command == C_SET && _msg.getType() == V_MULTI_MESSAGE) {
 			MyMessage msg2;
 			MyMultiMessage blob(&_msg);
 			while (blob.getNext(msg2)) {
@@ -841,7 +841,7 @@ void transportProcessMessage(void)
 #endif
 		// Call incoming message callback if available
 		if (receive) {
-			if (_msg.getType() == V_MULTI_MESSAGE) {
+			if (command == C_SET && _msg.getType() == V_MULTI_MESSAGE) {
 				MyMessage msg2;
 				MyMultiMessage blob(&_msg);
 				while (blob.getNext(msg2)) {

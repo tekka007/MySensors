@@ -77,7 +77,8 @@ inline uint32_t hwMillis(void);
 #define hwSPI SPI //!< hwSPI
 
 #ifdef MY_RF24_IRQ_PIN
-static pthread_mutex_t hw_mutex = PTHREAD_MUTEX_INITIALIZER;
+// Recursive: critical sections nest (e.g. CircularBuffer::getFront() calls full())
+static pthread_mutex_t hw_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 
 static __inline__ void __hwUnlock(const  uint8_t *__s)
 {
@@ -85,17 +86,20 @@ static __inline__ void __hwUnlock(const  uint8_t *__s)
 	(void)__s;
 }
 
-static __inline__ void __hwLock()
+static __inline__ uint8_t __hwLock()
 {
 	pthread_mutex_lock(&hw_mutex);
+	return 1;
 }
 #endif
 
 #if defined(DOXYGEN)
 #define ATOMIC_BLOCK_CLEANUP
 #elif defined(MY_RF24_IRQ_PIN)
+// The lock is taken in the initializer: a ", __hwLock()" after the declaration would declare a
+// function instead of calling it
 #define ATOMIC_BLOCK_CLEANUP uint8_t __atomic_loop \
-	__attribute__((__cleanup__( __hwUnlock ))) = 1
+	__attribute__((__cleanup__( __hwUnlock ))) = __hwLock()
 #else
 #define ATOMIC_BLOCK_CLEANUP
 #endif	/* DOXYGEN */
@@ -103,8 +107,7 @@ static __inline__ void __hwLock()
 #if defined(DOXYGEN)
 #define ATOMIC_BLOCK
 #elif defined(MY_RF24_IRQ_PIN)
-#define ATOMIC_BLOCK for ( ATOMIC_BLOCK_CLEANUP, __hwLock(); \
-                           __atomic_loop ; __atomic_loop = 0 )
+#define ATOMIC_BLOCK for ( ATOMIC_BLOCK_CLEANUP; __atomic_loop ; __atomic_loop = 0 )
 #else
 #define ATOMIC_BLOCK
 #endif	/* DOXYGEN */

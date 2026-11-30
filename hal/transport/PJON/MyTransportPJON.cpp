@@ -59,8 +59,9 @@ bool transportSend(const uint8_t to, const void *data, const uint8_t length, con
 void _receiver_function(uint8_t *payload, uint16_t length, const PJON_Packet_Info &packet_info)
 {
 	PJON_DEBUG(PSTR("PJON:RCV:TO=%" PRIu8 ",LEN=%" PRIu8 "\n"), packet_info.rx.id, length);
-	if (!_packet_received) {
-		_packet_len = length;
+	// drop packets that do not fit into a MySensors message
+	if (!_packet_received && length <= sizeof(_data)) {
+		_packet_len = (uint8_t)length;
 		_packet_received = true;
 		(void)memcpy((void *)_data, (const void *)payload, length);
 	}

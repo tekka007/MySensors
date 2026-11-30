@@ -177,7 +177,14 @@ static void CC1101_handle()
 
 		// Reception done
 		if (rxBytesLen) {
-			if (!(rxBytesReg >> 7)) {
+			// the FIFO holds the packet plus 2 appended status bytes (RSSI, LQI); reject anything
+			// that does not fit currentPacket.data or is too short to contain a header
+			if (rxBytesReg >> 7) {
+				CC1101_DEBUG(PSTR("CC1101:RECV:OVERFLOW\n"));
+			} else if (rxBytesLen > sizeof(CC1101.currentPacket.data) ||
+			           rxBytesLen < CC1101_HEADER_LEN + 2u) {
+				CC1101_DEBUG(PSTR("!CC1101:RECV:INVALID LEN=%d\n"), rxBytesLen);
+			} else {
 				CC1101.currentPacket.payloadLen = rxBytesLen - CC1101_HEADER_LEN - 2;
 				CC1101_readFifo(CC1101.currentPacket.data, rxBytesLen);
 				uint8_t chipRSSI = CC1101.currentPacket.data[rxBytesLen - 2];
@@ -199,8 +206,6 @@ static void CC1101_handle()
 					CC1101.currentPacket.header
 					.length++; // TX len is short by one for radio.
 				}
-			} else {
-				CC1101_DEBUG(PSTR("CC1101:RECV:OVERFLOW\n"));
 			}
 
 			CC1101_sendCommand(CC1101_CMD_SFRX);
@@ -359,7 +364,7 @@ static bool CC1101_sendWithRetry(const uint8_t recipient, const void *buffer,
 			return true;
 		}
 		uint32_t start = hwMillis();
-		while (hwMillis() < start + MY_CC1101_SEND_TIMEOUT_MS) {
+		while (hwMillis() - start < MY_CC1101_SEND_TIMEOUT_MS) {
 			CC1101_handle();
 			if (CC1101.ackReceived) {
 				CC1101.ackReceived = false;

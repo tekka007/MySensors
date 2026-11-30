@@ -65,7 +65,9 @@ void hwWriteConfigBlock(void *buffer, const void *pos, size_t length);
 #define hwSPI SPI //!< hwSPI
 #endif
 
-#define MY_HW_HAS_GETENTROPY
+// No hwGetentropy() on ASR650x: MY_HW_HAS_GETENTROPY was defined without an implementation, so
+// soft signing did not compile. HW_GetRandomSeed() is not a documented entropy source; soft
+// signing uses the generic random()/millis()/SHA256 nonce generation instead.
 
 #ifndef digitalPinToInterrupt
 #define digitalPinToInterrupt(__pin) (__pin)

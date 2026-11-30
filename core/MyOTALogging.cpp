@@ -66,11 +66,8 @@ void OTALog(uint8_t logNode, const bool requestEcho, const char *fmt, ... )
 	msg.setRequestEcho(requestEcho);
 
 	// Send package
-	for (int pos = 0; pos < n; pos += MAX_PAYLOAD_SIZE) {
-		uint8_t length = strlen(&fmtBuffer[pos]);
-		if (length > MAX_PAYLOAD_SIZE) {
-			length = MAX_PAYLOAD_SIZE;
-		}
+	// msg.set() limits each fragment to MAX_PAYLOAD_SIZE characters
+	for (int pos = 0; pos < n && fmtBuffer[pos]; pos += MAX_PAYLOAD_SIZE) {
 		(void)_sendRoute(msg.set((char*)&fmtBuffer[pos]));
 	}
 	inOTALog = false;
@@ -81,7 +78,7 @@ void OTALog(uint8_t logNode, const bool requestEcho, const char *fmt, ... )
 #ifdef MY_OTA_LOG_RECEIVER_FEATURE
 // Global variables
 char OTALogfmtBuffer[MY_SERIAL_OUTPUT_SIZE];
-int OTALogfmtBufferPos = 0;
+size_t OTALogfmtBufferPos = 0;
 uint8_t OTALogBufferNode = BROADCAST_ADDRESS;
 uint8_t OTALogBufferSensor = 0;
 
@@ -118,11 +115,29 @@ inline void OTALogPrint(const MyMessage &message)
 		OTALogFlushBuffer();
 	}
 
-	// Add data to buffer
+	// Only string payloads are handled
 	const char *str = message.getString();
-	strncpy(&OTALogfmtBuffer[OTALogfmtBufferPos], str,
-	        sizeof(OTALogfmtBuffer)-OTALogfmtBufferPos);
-	OTALogfmtBufferPos += strlen(str);
+	if (str == NULL) {
+		return;
+	}
+
+	// Add data to buffer, always leave room for the null terminator
+	size_t len = strlen(str);
+	if (len > sizeof(OTALogfmtBuffer) - 1u - OTALogfmtBufferPos) {
+		// buffer full, print what we have and start over
+		if (OTALogfmtBufferPos) {
+			OTALogPrintPrefix();
+			MY_SERIALDEVICE.print(OTALogfmtBuffer);
+			MY_SERIALDEVICE.println("...");
+			OTALogFlushBuffer();
+		}
+		if (len > sizeof(OTALogfmtBuffer) - 1u) {
+			len = sizeof(OTALogfmtBuffer) - 1u;
+		}
+	}
+	(void)memcpy(&OTALogfmtBuffer[OTALogfmtBufferPos], str, len);
+	OTALogfmtBufferPos += len;
+	OTALogfmtBuffer[OTALogfmtBufferPos] = 0;
 
 	// Store node ID and sensor ID
 	OTALogBufferNode = message.getSender();
@@ -130,29 +145,20 @@ inline void OTALogPrint(const MyMessage &message)
 
 	// Print out buffered lines ending with \n
 	char *EOLpos;
-	while (EOLpos = strchr(OTALogfmtBuffer,'\n'), EOLpos != NULL) {
+	while ((EOLpos = strchr(OTALogfmtBuffer, '\n')) != NULL) {
 		// Add end of string
-		EOLpos[0]=0;
+		EOLpos[0] = 0;
 		// Print out line
 		OTALogPrintPrefix();
 		MY_SERIALDEVICE.println(OTALogfmtBuffer);
-		// Check if more content in buffer
-		int lenAfterEOL = (size_t)&OTALogfmtBuffer[OTALogfmtBufferPos]-(size_t)EOLpos-2;
-		if (lenAfterEOL>0) {
-			// More lines, move string to the beginning of the buffer
-			strcpy((char*)&OTALogfmtBuffer[0], (char*)&EOLpos[1]);
-			// calculate OTALogfmtBufferPos
-			OTALogfmtBufferPos -= (size_t)EOLpos-(size_t)&OTALogfmtBuffer[0]+2;
-			// Security check
-			if ((OTALogfmtBufferPos<=0) || (OTALogfmtBufferPos>=(int)sizeof(OTALogfmtBuffer))) {
-				MY_SERIALDEVICE.print("Sec:");
-				MY_SERIALDEVICE.println(OTALogfmtBufferPos);
-				OTALogFlushBuffer();
-			}
-		} else {
-			// End of message, prepare new one
-			OTALogFlushBuffer();
-		}
+		// Move remaining content (including null terminator) to the beginning of the buffer
+		const size_t consumed = (size_t)(EOLpos - OTALogfmtBuffer) + 1u;
+		(void)memmove(OTALogfmtBuffer, &OTALogfmtBuffer[consumed], OTALogfmtBufferPos - consumed + 1u);
+		OTALogfmtBufferPos -= consumed;
+	}
+	if (!OTALogfmtBufferPos) {
+		// End of message, prepare new one
+		OTALogFlushBuffer();
 	}
 }
 #endif

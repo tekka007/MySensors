@@ -83,8 +83,23 @@ LOCAL void firmwareOTAUpdateRequest(void)
 	}
 }
 
+// Size of the external flash area erased before an update (see firmwareOTAUpdateProcess)
+#if defined(__AVR_ATmega1284P__)
+#define OTA_ERASED_FLASH_SIZE	(0x20000ul)	//!< 4 x 32K blocks
+#else
+#define OTA_ERASED_FLASH_SIZE	(0x8000ul)	//!< 1 x 32K block
+#endif
+// The firmware size is stored as 16bit value in the flash header (FLXIMG:<size>:)
+#define OTA_MAX_FIRMWARE_SIZE	(((OTA_ERASED_FLASH_SIZE - FIRMWARE_START_OFFSET) < 0xFFFFul) ? \
+                                (OTA_ERASED_FLASH_SIZE - FIRMWARE_START_OFFSET) : 0xFFFFul)
+
 LOCAL bool firmwareOTAUpdateProcess(void)
 {
+	// Firmware data is only accepted from the controller (via the gateway)
+	if (_msg.getSender() != GATEWAY_ADDRESS) {
+		OTA_DEBUG(PSTR("!OTA:FWP:SENDER=%" PRIu8 "\n"), _msg.getSender());
+		return false;
+	}
 	if (_msg.getType() == ST_FIRMWARE_CONFIG_RESPONSE) {
 		if(_firmwareUpdateOngoing) {
 			OTA_DEBUG(PSTR("!OTA:FWP:UPDO\n"));	// FW config response received, FW update already ongoing
@@ -93,6 +108,14 @@ LOCAL bool firmwareOTAUpdateProcess(void)
 		nodeFirmwareConfig_t *firmwareConfigResponse = (nodeFirmwareConfig_t *)_msg.data;
 		// compare with current node configuration, if they differ, start FW fetch process
 		if (memcmp(&_nodeFirmwareConfig, firmwareConfigResponse, sizeof(nodeFirmwareConfig_t))) {
+#ifndef MCUBOOT_PRESENT
+			// reject firmware that is empty or does not fit into the erased flash area
+			const uint32_t firmwareSize = (uint32_t)firmwareConfigResponse->blocks * FIRMWARE_BLOCK_SIZE;
+			if (!firmwareSize || firmwareSize > OTA_MAX_FIRMWARE_SIZE) {
+				OTA_DEBUG(PSTR("!OTA:FWP:INVALID SIZE,B=%04" PRIX16 "\n"), firmwareConfigResponse->blocks);
+				return true;
+			}
+#endif
 			setIndication(INDICATION_FW_UPDATE_START);
 			OTA_DEBUG(PSTR("OTA:FWP:UPDATE\n"));	// FW update initiated
 			// copy new FW config
@@ -213,7 +236,8 @@ LOCAL bool transportIsValidFirmware(void)
 {
 	// init crc
 	uint16_t crc = ~0;
-	for (uint32_t i = 0; i < _nodeFirmwareConfig.blocks * FIRMWARE_BLOCK_SIZE; ++i) {
+	const uint32_t firmwareSize = (uint32_t)_nodeFirmwareConfig.blocks * FIRMWARE_BLOCK_SIZE;
+	for (uint32_t i = 0; i < firmwareSize; ++i) {
 		crc ^= _flash_readByte(i + FIRMWARE_START_OFFSET);
 		for (int8_t j = 0; j < 8; ++j) {
 			if (crc & 1) {
@@ -242,9 +266,10 @@ LOCAL bool _firmwareResponse(uint16_t block, uint8_t *data)
 		}
 		setIndication(INDICATION_FW_UPDATE_RX);
 		// Save block to flash
+		// 32bit arithmetic, avoid 16bit int overflow on AVR for firmware > 64K
+		const uint32_t addr = ((uint32_t)(_firmwareBlock - 1u) * FIRMWARE_BLOCK_SIZE) +
+		                      (uint32_t)FIRMWARE_START_OFFSET;
 #ifdef MCUBOOT_PRESENT
-		uint32_t addr = ((size_t)(((_firmwareBlock - 1) * FIRMWARE_BLOCK_SIZE)) + (size_t)(
-		                     FIRMWARE_START_OFFSET));
 		if (addr<FLASH_AREA_IMAGE_SCRATCH_OFFSET_0) {
 			Flash.write_block( (uint32_t *)addr, (uint32_t *)data, FIRMWARE_BLOCK_SIZE>>2);
 		}
@@ -252,14 +277,12 @@ LOCAL bool _firmwareResponse(uint16_t block, uint8_t *data)
 		bool repeat = false;
 		do {
 			repeat = false;
-			_flash_writeBytes( ((_firmwareBlock - 1) * FIRMWARE_BLOCK_SIZE) + FIRMWARE_START_OFFSET,
-			                   data, FIRMWARE_BLOCK_SIZE);
+			_flash_writeBytes(addr, data, FIRMWARE_BLOCK_SIZE);
 
 			// wait until flash written
 			while (_flash_busy()) {}
 
 			// read data from flash and check if it match
-			uint32_t addr = ((_firmwareBlock - 1) * FIRMWARE_BLOCK_SIZE) + FIRMWARE_START_OFFSET;
 			for(uint8_t i=0; i<FIRMWARE_BLOCK_SIZE; i++) {
 				uint8_t data_r = _flash_readByte(addr + i);
 				if(data_r != data[i]) {
@@ -284,7 +307,6 @@ LOCAL bool _firmwareResponse(uint16_t block, uint8_t *data)
 #ifdef OTA_EXTRA_FLASH_DEBUG
 		{
 			char prbuf[8];
-			uint32_t addr = ((_firmwareBlock - 1) * FIRMWARE_BLOCK_SIZE) + FIRMWARE_START_OFFSET;
 			OTA_DEBUG(PSTR("OTA:FWP:FL DUMP "));
 			sprintf_P(prbuf,PSTR("%04" PRIX16 ":"), (uint16_t)addr);
 			MY_SERIALDEVICE.print(prbuf);

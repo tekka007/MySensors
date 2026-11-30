@@ -19,6 +19,10 @@
 
 // Initialize library and handle sketch functions like we want to
 
+// Declared (weak) by the classic AVR core in HardwareSerial.h, but not by every core using this
+// main (e.g. megaTinyCore); redeclaring it weak is harmless and makes the NULL check below valid
+extern void serialEventRun(void) __attribute__((weak));
+
 int main(void)
 {
 	init();

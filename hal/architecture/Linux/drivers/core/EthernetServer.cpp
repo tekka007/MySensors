@@ -23,7 +23,6 @@
 #include <cstdio>
 #include <sys/socket.h>
 #include <cstring>
-#include <sys/socket.h>
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -48,7 +47,7 @@ void EthernetServer::begin(IPAddress address)
 	struct addrinfo hints, *servinfo, *p;
 	int yes=1;
 	int rv;
-	char ipstr[INET_ADDRSTRLEN];
+	char ipstr[INET6_ADDRSTRLEN];
 	char portstr[6];
 
 	if (sockfd != -1) {
@@ -61,7 +60,7 @@ void EthernetServer::begin(IPAddress address)
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;
 
-	sprintf(portstr, "%d", port);
+	(void)snprintf(portstr, sizeof(portstr), "%hu", port);
 	if ((rv = getaddrinfo(address.toString().c_str(), portstr, &hints, &servinfo)) != 0) {
 		logError("getaddrinfo: %s\n", gai_strerror(rv));
 		return;
@@ -76,12 +75,15 @@ void EthernetServer::begin(IPAddress address)
 
 		if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int)) == -1) {
 			logError("setsockopt: %s\n", strerror(errno));
+			close(sockfd);
+			sockfd = -1;
 			freeaddrinfo(servinfo);
 			return;
 		}
 
 		if (bind(sockfd, p->ai_addr, p->ai_addrlen) == -1) {
 			close(sockfd);
+			sockfd = -1;
 			logError("bind: %s\n", strerror(errno));
 			continue;
 		}
@@ -97,24 +99,33 @@ void EthernetServer::begin(IPAddress address)
 
 	if (listen(sockfd, ETHERNETSERVER_BACKLOG) == -1) {
 		logError("listen: %s\n", strerror(errno));
+		close(sockfd);
+		sockfd = -1;
 		freeaddrinfo(servinfo);
 		return;
 	}
 
-	freeaddrinfo(servinfo);
-
 	fcntl(sockfd, F_SETFL, O_NONBLOCK);
 
-	struct sockaddr_in *ipv4 = (struct sockaddr_in *)p->ai_addr;
-	void *addr = &(ipv4->sin_addr);
-	inet_ntop(p->ai_family, addr, ipstr, sizeof ipstr);
+	// p points into servinfo, use it before servinfo is freed
+	void *addr;
+	if (p->ai_family == AF_INET6) {
+		addr = &(((struct sockaddr_in6 *)p->ai_addr)->sin6_addr);
+	} else {
+		addr = &(((struct sockaddr_in *)p->ai_addr)->sin_addr);
+	}
+	if (inet_ntop(p->ai_family, addr, ipstr, sizeof ipstr) == NULL) {
+		ipstr[0] = '\0';
+	}
 	logDebug("Listening for connections on %s:%s\n", ipstr, portstr);
+
+	freeaddrinfo(servinfo);
 }
 
 bool EthernetServer::hasClient()
 {
 	// Check if any client has disconnected
-	for (size_t i = 0; i < clients.size(); ++i) {
+	for (size_t i = 0; i < clients.size();) {
 		EthernetClient client(clients[i]);
 		if (!client.connected()) {
 			// Checks if this disconnected client is also on the new clients list
@@ -125,9 +136,12 @@ bool EthernetServer::hasClient()
 				}
 			}
 			client.stop();
+			// replace by last element and check index i again
 			clients[i] = clients.back();
 			clients.pop_back();
 			logDebug("Ethernet client disconnected.\n");
+		} else {
+			++i;
 		}
 	}
 
@@ -184,7 +198,7 @@ void EthernetServer::_accept()
 	int new_fd;
 	socklen_t sin_size;
 	struct sockaddr_storage client_addr;
-	char ipstr[INET_ADDRSTRLEN];
+	char ipstr[INET6_ADDRSTRLEN];
 
 	sin_size = sizeof client_addr;
 	new_fd = ::accept(sockfd, (struct sockaddr *)&client_addr, &sin_size);
@@ -205,7 +219,14 @@ void EthernetServer::_accept()
 	new_clients.push_back(new_fd);
 	clients.push_back(new_fd);
 
-	void *addr = &(((struct sockaddr_in*)&client_addr)->sin_addr);
-	inet_ntop(client_addr.ss_family, addr, ipstr, sizeof ipstr);
+	void *addr;
+	if (client_addr.ss_family == AF_INET6) {
+		addr = &(((struct sockaddr_in6*)&client_addr)->sin6_addr);
+	} else {
+		addr = &(((struct sockaddr_in*)&client_addr)->sin_addr);
+	}
+	if (inet_ntop(client_addr.ss_family, addr, ipstr, sizeof ipstr) == NULL) {
+		ipstr[0] = '\0';
+	}
 	logDebug("New connection from %s\n", ipstr);
 }

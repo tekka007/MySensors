@@ -22,35 +22,41 @@
 #include <stdlib.h>
 #include "Arduino.h"
 
-// For millis()
-static unsigned long millis_at_start = 0;
+// For millis()/micros(): CLOCK_MONOTONIC is not affected by wall clock changes (NTP, date),
+// which would otherwise make all timeouts jump
+static struct timespec monotonic_at_start = {0, 0};
+
+static void monotonicElapsed(time_t *sec, long *nsec)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (monotonic_at_start.tv_sec == 0 && monotonic_at_start.tv_nsec == 0) {
+		monotonic_at_start = now;
+	}
+	*sec = now.tv_sec - monotonic_at_start.tv_sec;
+	*nsec = now.tv_nsec - monotonic_at_start.tv_nsec;
+	if (*nsec < 0) {
+		*sec -= 1;
+		*nsec += 1000000000L;
+	}
+}
 
 void yield(void) {}
 
 unsigned long millis(void)
 {
-	timeval curTime;
-
-	if (millis_at_start == 0) {
-		gettimeofday(&curTime, NULL);
-		millis_at_start = curTime.tv_sec;
-	}
-
-	gettimeofday(&curTime, NULL);
-	return ((curTime.tv_sec - millis_at_start) * 1000) + (curTime.tv_usec / 1000);
+	time_t sec;
+	long nsec;
+	monotonicElapsed(&sec, &nsec);
+	return ((unsigned long)sec * 1000ul) + (unsigned long)(nsec / 1000000L);
 }
 
 unsigned long micros()
 {
-	timeval curTime;
-
-	if (millis_at_start == 0) {
-		gettimeofday(&curTime, NULL);
-		millis_at_start = curTime.tv_sec;
-	}
-
-	gettimeofday(&curTime, NULL);
-	return ((curTime.tv_sec - millis_at_start) * 1000000) + (curTime.tv_usec);
+	time_t sec;
+	long nsec;
+	monotonicElapsed(&sec, &nsec);
+	return ((unsigned long)sec * 1000000ul) + (unsigned long)(nsec / 1000L);
 }
 
 void _delay_milliseconds(unsigned int millis)

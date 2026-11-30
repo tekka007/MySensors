@@ -102,6 +102,12 @@ bool transportHALReceive(MyMessage *inMsg, uint8_t *msgLength)
 #endif
 #if defined(MY_TRANSPORT_ENCRYPTION) && !defined(MY_RADIO_RFM69)
 	TRANSPORT_HAL_DEBUG(PSTR("THA:RCV:DECRYPT\n"));
+	// encrypted payloads are always a multiple of the AES block size and fit into a message
+	if (!payloadLength || (payloadLength % 16u) || payloadLength > MAX_MESSAGE_SIZE) {
+		setIndication(INDICATION_ERR_LENGTH);
+		TRANSPORT_HAL_DEBUG(PSTR("!THA:RCV:LEN=%" PRIu8 "\n"), payloadLength);
+		return false;
+	}
 	// has to be adjusted, WIP!
 	uint8_t IV[16] = { 0 };
 	// decrypt data
@@ -112,19 +118,18 @@ bool transportHALReceive(MyMessage *inMsg, uint8_t *msgLength)
 #endif
 #endif
 	// Reject messages with incorrect protocol version
-	MyMessage tmp = *inMsg;
-	if (!tmp.isProtocolVersionValid()) {
+	if (!inMsg->isProtocolVersionValid()) {
 		setIndication(INDICATION_ERR_VERSION);
 		TRANSPORT_HAL_DEBUG(PSTR("!THA:RCV:PVER=%" PRIu8 "\n"),
-		                    tmp.getVersion());	// protocol version mismatch
+		                    inMsg->getVersion());	// protocol version mismatch
 		return false;
 	}
-	*msgLength = tmp.getLength();
+	*msgLength = inMsg->getLength();
 #if defined(MY_TRANSPORT_ENCRYPTION) && !defined(MY_RADIO_RFM69)
 	// payload length = a multiple of blocksize length for decrypted messages, i.e. cannot be used for payload length check
 #else
 	// Reject payloads with incorrect length
-	const uint8_t expectedMessageLength = tmp.getExpectedMessageSize();
+	const uint8_t expectedMessageLength = inMsg->getExpectedMessageSize();
 	if (payloadLength != expectedMessageLength) {
 		setIndication(INDICATION_ERR_LENGTH);
 		TRANSPORT_HAL_DEBUG(PSTR("!THA:RCV:LEN=%" PRIu8 ",EXP=%" PRIu8 "\n"), payloadLength,
@@ -151,18 +156,22 @@ bool transportHALSend(const uint8_t nextRecipient, const MyMessage *outMsg, cons
 
 #if defined(MY_TRANSPORT_ENCRYPTION) && !defined(MY_RADIO_RFM69)
 	TRANSPORT_HAL_DEBUG(PSTR("THA:SND:ENCRYPT\n"));
-	uint8_t *tx_data[MAX_MESSAGE_SIZE];
+	// encrypted payload is padded to a multiple of the AES block size (16 or 32 bytes)
+	if (len > 32u) {
+		return false;
+	}
+	uint8_t tx_data[32];
 	// copy input data because it is read-only
-	(void)memcpy((void *)tx_data, (void *)&outMsg->last, len);
+	(void)memcpy((void *)tx_data, (const void *)&outMsg->last, len);
 	// We us IV vector filled with zeros but randomize unused bytes in encryption block
 	uint8_t IV[16] = { 0 };
 	const uint8_t finalLength = len > 16 ? 32 : 16;
 	// fill block with random data
 	for (uint8_t i = len; i < finalLength; i++) {
-		*((uint8_t *)tx_data + i) = random(256);
+		tx_data[i] = (uint8_t)random(256);
 	}
 	//encrypt data
-	AES128CBCEncrypt(IV, (uint8_t *)tx_data, finalLength);
+	AES128CBCEncrypt(IV, tx_data, finalLength);
 #if defined(MY_DEBUG_VERBOSE_TRANSPORT_HAL)
 	hwDebugBuf2Str((const uint8_t *)tx_data, finalLength);
 	TRANSPORT_HAL_DEBUG(PSTR("THA:SND:CIP=%s\n"), hwDebugPrintStr);
@@ -238,7 +247,8 @@ int16_t transportHALGetTxPowerPercent(void)
 
 bool transportHALSetTxPowerPercent(const uint8_t powerPercent)
 {
-	bool result = transportSetTxPowerPercent(powerPercent);
+	// drivers map 0..100% linearly to their power range, larger values would exceed or wrap it
+	bool result = transportSetTxPowerPercent(powerPercent > 100u ? 100u : powerPercent);
 	return result;
 }
 

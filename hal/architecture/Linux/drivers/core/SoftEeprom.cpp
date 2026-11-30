@@ -32,7 +32,7 @@ SoftEeprom::SoftEeprom() : _length(0), _fileName(NULL), _values(NULL)
 
 SoftEeprom::SoftEeprom(const SoftEeprom& other)
 {
-	_fileName = strdup(other._fileName);
+	_fileName = (other._fileName != NULL) ? strdup(other._fileName) : NULL;
 
 	_length = other._length;
 	_values = new uint8_t[_length];
@@ -66,7 +66,7 @@ int SoftEeprom::init(const char *fileName, size_t length)
 		logInfo("EEPROM file %s does not exist, creating new file.\n", _fileName);
 		std::ofstream myFile(_fileName, std::ios::out | std::ios::binary);
 		if (!myFile) {
-			logError("Unable to create config file %s.\n", _fileName);
+			logError("Unable to create EEPROM file %s.\n", _fileName);
 			return -1;
 		}
 		// Fill the eeprom with 1s
@@ -88,6 +88,11 @@ int SoftEeprom::init(const char *fileName, size_t length)
 			return -1;
 		}
 		myFile.read((char*)_values, _length);
+		if ((size_t)myFile.gcount() != _length) {
+			logError("Unable to read EEPROM file %s.\n", _fileName);
+			destroy();
+			return -1;
+		}
 		myFile.close();
 	}
 
@@ -111,12 +116,13 @@ void SoftEeprom::readBlock(void* buf, void* addr, size_t length)
 {
 	unsigned long int offs = reinterpret_cast<unsigned long int>(addr);
 
-	if (!length) {
+	if (_values == NULL) {
 		logError("EEPROM being read without being initialized!\n");
 		return;
 	}
 
-	if (offs + length <= _length) {
+	// overflow-safe range check
+	if (length && offs < _length && length <= _length - offs) {
 		memcpy(buf, _values+offs, length);
 	}
 }
@@ -125,12 +131,13 @@ void SoftEeprom::writeBlock(void* buf, void* addr, size_t length)
 {
 	unsigned long int offs = reinterpret_cast<unsigned long int>(addr);
 
-	if (!length) {
+	if (_values == NULL) {
 		logError("EEPROM being written without being initialized!\n");
 		return;
 	}
 
-	if (offs + length <= _length) {
+	// overflow-safe range check
+	if (length && offs < _length && length <= _length - offs) {
 		if (memcmp(_values+offs, buf, length) == 0) {
 			return;
 		}
@@ -151,12 +158,18 @@ void SoftEeprom::writeBlock(void* buf, void* addr, size_t length)
 uint8_t SoftEeprom::readByte(int addr)
 {
 	uint8_t value = 0xFF;
+	if (addr < 0) {
+		return value;
+	}
 	readBlock(&value, reinterpret_cast<void*>(addr), 1);
 	return value;
 }
 
 void SoftEeprom::writeByte(int addr, uint8_t value)
 {
+	if (addr < 0) {
+		return;
+	}
 	uint8_t curr = readByte(addr);
 	if (curr != value) {
 		writeBlock(&value, reinterpret_cast<void*>(addr), 1);
@@ -169,7 +182,7 @@ SoftEeprom& SoftEeprom::operator=(const SoftEeprom& other)
 		delete[] _values;
 		free(_fileName);
 
-		_fileName = strdup(other._fileName);
+		_fileName = (other._fileName != NULL) ? strdup(other._fileName) : NULL;
 
 		_length = other._length;
 		_values = new uint8_t[_length];

@@ -27,6 +27,7 @@
 #include <syslog.h>
 #include <errno.h>
 #include <getopt.h>
+#include <ctype.h>
 #include "log.h"
 #include "config.h"
 #include "MySensorsCore.h"
@@ -71,8 +72,9 @@ static int daemonize(void)
 
 	/* At this point we are executing as the child process */
 
-	/* Change the file mode mask */
-	umask(0);
+	/* Change the file mode mask: files created by the daemon (log, EEPROM with keys, config)
+	   must not be world readable/writable */
+	umask(S_IWGRP | S_IRWXO);
 
 	/* Create a new SID for the child process */
 	sid = setsid();
@@ -91,14 +93,46 @@ static int daemonize(void)
 	if (freopen( "/dev/null", "r", stdin) == NULL) {
 		logError("freopen: %s\n", strerror(errno));
 	}
-	if (freopen( "/dev/null", "r", stdout) == NULL) {
+	if (freopen( "/dev/null", "w", stdout) == NULL) {
 		logError("freopen: %s\n", strerror(errno));
 	}
-	if (freopen( "/dev/null", "r", stderr) == NULL) {
+	if (freopen( "/dev/null", "w", stderr) == NULL) {
 		logError("freopen: %s\n", strerror(errno));
 	}
 
 	return 0;
+}
+
+// Convert a hex string of exactly 2 * length characters into a byte array.
+// Returns false if the string has the wrong length or contains non-hex characters.
+static bool hexStringToBytes(const char *str, uint8_t *out, const size_t length)
+{
+	if (str == NULL || strlen(str) != 2u * length) {
+		return false;
+	}
+	for (size_t i = 0; i < length; i++) {
+		unsigned int value;
+		if (!isxdigit((unsigned char)str[2u * i]) || !isxdigit((unsigned char)str[2u * i + 1u]) ||
+		        sscanf(&str[2u * i], "%2x", &value) != 1) {
+			return false;
+		}
+		out[i] = (uint8_t)value;
+	}
+	return true;
+}
+
+// Parse a key from the config file and store it in EEPROM
+static void setKeyFromString(const char *key_str, const char *name, const int eepromAddress,
+                             const size_t length)
+{
+	uint8_t key[32];
+	if (length > sizeof(key) || !hexStringToBytes(key_str, key, length)) {
+		logWarning("Invalid %s!\n", name);
+	} else {
+		hwWriteConfigBlock(key, reinterpret_cast<void*>(eepromAddress), length);
+	}
+	// do not leave key material on the stack
+	memset(key, 0, sizeof(key));
 }
 
 void print_usage()
@@ -148,7 +182,7 @@ void generate_soft_sign_hmac_key(char *config_file = NULL)
 	while (hwGetentropy(&key, sizeof(key)) != sizeof(key));
 	printf(" done.\n");
 
-	printf("To use the new key, update the value in %s witn:\n",
+	printf("To use the new key, update the value in %s with:\n",
 	       config_file?config_file:MY_LINUX_CONFIG_FILE);
 	print_soft_sign_hmac_key(key);
 
@@ -164,30 +198,7 @@ void generate_soft_sign_hmac_key(char *config_file = NULL)
 
 void set_soft_sign_hmac_key(char *key_str)
 {
-	uint8_t key[32];
-
-	if (strlen(key_str) != 64) {
-		logWarning("Invalid HMAC key!\n");
-	} else {
-		for (int i = 0; i < 64; ++i) {
-			int n;
-			char c = key_str[i];
-			if (c <= '9') {
-				n = c - '0';
-			} else if (c >= 'a') {
-				n = c - 'a' + 10;
-			} else {
-				n = c - 'A' + 10;
-			}
-
-			if ((i & 0x1) == 0) {
-				key[i/2] = n * 16;
-			} else {
-				key[i/2] += n;
-			}
-		}
-		hwWriteConfigBlock(&key, reinterpret_cast<void*>EEPROM_SIGNING_SOFT_HMAC_KEY_ADDRESS, 32);
-	}
+	setKeyFromString(key_str, "HMAC key", EEPROM_SIGNING_SOFT_HMAC_KEY_ADDRESS, 32);
 }
 
 void print_soft_sign_serial_key(uint8_t *key_ptr = NULL)
@@ -224,7 +235,7 @@ void generate_soft_sign_serial_key(char *config_file = NULL)
 	while (hwGetentropy(&key, sizeof(key)) != sizeof(key));
 	printf(" done.\n");
 
-	printf("To use the new key, update the value in %s witn:\n",
+	printf("To use the new key, update the value in %s with:\n",
 	       config_file?config_file:MY_LINUX_CONFIG_FILE);
 	print_soft_sign_serial_key(key);
 
@@ -240,30 +251,7 @@ void generate_soft_sign_serial_key(char *config_file = NULL)
 
 void set_soft_sign_serial_key(char *key_str)
 {
-	uint8_t key[9];
-
-	if (strlen(key_str) != 18) {
-		logWarning("Invalid soft serial key!\n");
-	} else {
-		for (int i = 0; i < 18; ++i) {
-			int n;
-			char c = key_str[i];
-			if (c <= '9') {
-				n = c - '0';
-			} else if (c >= 'a') {
-				n = c - 'a' + 10;
-			} else {
-				n = c - 'A' + 10;
-			}
-
-			if ((i & 0x1) == 0) {
-				key[i/2] = n * 16;
-			} else {
-				key[i/2] += n;
-			}
-		}
-		hwWriteConfigBlock(&key, reinterpret_cast<void*>EEPROM_SIGNING_SOFT_SERIAL_ADDRESS, 9);
-	}
+	setKeyFromString(key_str, "soft serial key", EEPROM_SIGNING_SOFT_SERIAL_ADDRESS, 9);
 }
 
 void print_aes_key(uint8_t *key_ptr = NULL)
@@ -300,7 +288,7 @@ void generate_aes_key(char *config_file = NULL)
 	while (hwGetentropy(&key, sizeof(key)) != sizeof(key));
 	printf(" done.\n");
 
-	printf("To use the new key, update the value in %s witn:\n",
+	printf("To use the new key, update the value in %s with:\n",
 	       config_file?config_file:MY_LINUX_CONFIG_FILE);
 	print_aes_key(key);
 
@@ -316,30 +304,7 @@ void generate_aes_key(char *config_file = NULL)
 
 void set_aes_key(char *key_str)
 {
-	uint8_t key[16];
-
-	if (strlen(key_str) != 32) {
-		logWarning("Invalid AES key!\n");
-	} else {
-		for (int i = 0; i < 32; ++i) {
-			int n;
-			char c = key_str[i];
-			if (c <= '9') {
-				n = c - '0';
-			} else if (c >= 'a') {
-				n = c - 'a' + 10;
-			} else {
-				n = c - 'A' + 10;
-			}
-
-			if ((i & 0x1) == 0) {
-				key[i/2] = n * 16;
-			} else {
-				key[i/2] += n;
-			}
-		}
-		hwWriteConfigBlock(&key, reinterpret_cast<void*>EEPROM_RF_ENCRYPTION_AES_KEY_ADDRESS, 16);
-	}
+	setKeyFromString(key_str, "AES key", EEPROM_RF_ENCRYPTION_AES_KEY_ADDRESS, 16);
 }
 
 int main(int argc, char *argv[])
@@ -353,7 +318,8 @@ int main(int argc, char *argv[])
 	/* register the signal handler */
 	signal(SIGINT, handle_sigint);
 	signal(SIGTERM, handle_sigint);
-	signal(SIGPIPE, handle_sigint);
+	// broken connections are handled by the socket code (send() uses MSG_NOSIGNAL)
+	signal(SIGPIPE, SIG_IGN);
 
 	hwRandomNumberInit();
 
@@ -369,9 +335,10 @@ int main(int argc, char *argv[])
 	};
 
 	int long_index = 0;
-	while ((opt = getopt_long(argc, argv,"chqABCJ", long_options, &long_index )) != -1) {
+	while ((opt = getopt_long(argc, argv, "c:hqABCJ", long_options, &long_index )) != -1) {
 		switch (opt) {
 		case 'c':
+			free(config_file);
 			config_file = strdup(optarg);
 			break;
 		case 'h':

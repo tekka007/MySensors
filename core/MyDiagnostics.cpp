@@ -572,26 +572,8 @@ void diagnosticsRF24Menu(void)
 		} else if (inputCmd == 'Q') {
 			RF24_disableConstantCarrierWave();
 		} else if (inputCmd == 'D') {
-			//uint8_t buffer[16];
 			for (uint8_t i = 0; i < 0x20; i++) {
 				PRINT(PSTR("Reg 0x%02" PRIX8 " = 0x%02" PRIX8 "\n"), i, RF24_readByteRegister(i));
-				/*
-				(void)RF24_readMultiByteRegister(i, buffer, sizeof(buffer));
-				PrintHex8(buffer, sizeof(buffer));
-				for (uint8_t cnt = 0; cnt < sizeof(buffer); cnt++) {
-					buffer[cnt] = 0xFF;
-				}
-				(void)RF24_writeMultiByteRegister(i, buffer, sizeof(buffer));
-				(void)RF24_readMultiByteRegister(i, buffer, sizeof(buffer));
-				PrintHex8(buffer, sizeof(buffer));
-
-				for (uint8_t cnt = 0; cnt < sizeof(buffer); cnt++) {
-					buffer[cnt] = 0x00;
-				}
-				(void)RF24_writeMultiByteRegister(i, buffer, sizeof(buffer));
-				(void)RF24_readMultiByteRegister(i, buffer, sizeof(buffer));
-				PrintHex8(buffer, sizeof(buffer));
-				*/
 			}
 		} else if (inputCmd == 'S') {
 

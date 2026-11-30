@@ -226,6 +226,14 @@ bool signerAtsha204SoftVerifyMsg(MyMessage &msg)
 
 		_signing_verification_ongoing = false;
 
+		// A signed message must carry the signing identifier plus at least one byte of HMAC,
+		// otherwise there would be nothing left to compare and the verification would trivially pass
+		if (msg.getLength() > MAX_PAYLOAD_SIZE - 2u) {
+			SIGN_DEBUG(PSTR("!SGN:BND:VER,SIZE,%" PRIu8 ">%" PRIu8 "\n"), msg.getLength(),
+			           MAX_PAYLOAD_SIZE - 2); //Message too large to carry a signature
+			return false;
+		}
+
 		if (msg.data[msg.getLength()] != SIGNING_IDENTIFIER) {
 			SIGN_DEBUG(PSTR("!SGN:BND:VER,IDENT=%" PRIu8 "\n"), msg.data[msg.getLength()]);
 			return false;

@@ -145,7 +145,7 @@ uint32_t hwPowerDown(uint32_t ms)
 		// Sleeping with watchdog only supports multiples of 16ms.
 		// Round up to next multiple of 16ms, to assure we sleep at least the
 		// requested amount of time. Sleep of 0ms will not sleep at all!
-		ms += 15u;
+		ms = (ms > UINT32_MAX - 15u) ? UINT32_MAX : ms + 15u;	// avoid wrap-around for huge values
 
 		while (!interruptWakeUp() && ms >= 16) {
 			uint8_t period = getSleepingPeriod(ms);

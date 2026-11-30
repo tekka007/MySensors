@@ -281,7 +281,7 @@ char* MyMessage::getString(char *buffer) const
 	if (buffer != NULL) {
 		const uint8_t payloadType = this->getPayloadType();
 		if (payloadType == P_STRING) {
-			(void)strncpy(buffer, this->data, this->getLength());
+			(void)memcpy(buffer, this->data, this->getLength());
 			buffer[this->getLength()] = 0;
 		} else if (payloadType == P_BYTE) {
 			(void)itoa(bValue, buffer, 10);
@@ -348,7 +348,7 @@ uint32_t MyMessage::getULong(void) const
 	if (this->getPayloadType() == P_ULONG32) {
 		return this->ulValue;
 	} else if (this->getPayloadType() == P_STRING) {
-		return (uint32_t)atol(this->data);
+		return (uint32_t)strtoul(this->data, NULL, 10);
 	} else {
 		return 0;
 	}
@@ -370,25 +370,35 @@ uint16_t MyMessage::getUInt(void) const
 	if (this->getPayloadType() == P_UINT16) {
 		return this->uiValue;
 	} else if (this->getPayloadType() == P_STRING) {
-		return (uint16_t)atoi(this->data);
+		return (uint16_t)strtoul(this->data, NULL, 10);
 	} else {
 		return 0;
 	}
 }
 
+// Limit a size_t length to MAX_PAYLOAD_SIZE before it is narrowed to uint8_t
+static uint8_t clampPayloadLength(const size_t length)
+{
+	return (uint8_t)((length > (size_t)MAX_PAYLOAD_SIZE) ? (size_t)MAX_PAYLOAD_SIZE : length);
+}
+
 MyMessage& MyMessage::set(const void* value, const size_t _length)
 {
-	(void)this->setLength((value != NULL) ? _length : 0);
+	(void)this->setLength((value != NULL) ? clampPayloadLength(_length) : 0u);
 	(void)this->setPayloadType(P_CUSTOM);
-	(void)memcpy((void *)this->data, value, this->getLength());
+	if (value != NULL) {
+		(void)memcpy((void *)this->data, value, this->getLength());
+	}
 	return *this;
 }
 
 MyMessage& MyMessage::set(const char* value)
 {
-	(void)this->setLength((value != NULL) ? strlen(value) : 0);
+	(void)this->setLength((value != NULL) ? clampPayloadLength(strlen(value)) : 0u);
 	(void)this->setPayloadType(P_STRING);
-	(void)strncpy(this->data, value, this->getLength());
+	if (value != NULL) {
+		(void)memcpy(this->data, value, this->getLength());
+	}
 	// null terminate string
 	this->data[this->getLength()] = 0;
 	return *this;
@@ -397,9 +407,12 @@ MyMessage& MyMessage::set(const char* value)
 #if !defined(__linux__)
 MyMessage& MyMessage::set(const __FlashStringHelper* value)
 {
-	(void)this->setLength((value != NULL) ? strlen_P(reinterpret_cast<const char *>(value)) : 0);
+	(void)this->setLength((value != NULL) ? clampPayloadLength(strlen_P(reinterpret_cast<const char *>
+	                      (value))) : 0u);
 	(void)this->setPayloadType(P_STRING);
-	(void)strncpy_P(this->data, reinterpret_cast<const char *>(value), this->getLength());
+	if (value != NULL) {
+		(void)strncpy_P(this->data, reinterpret_cast<const char *>(value), this->getLength());
+	}
 	// null terminate string
 	this->data[this->getLength()] = 0;
 	return *this;

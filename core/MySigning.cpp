@@ -323,32 +323,14 @@ bool signerVerifyMsg(MyMessage &msg)
 
 int signerMemcmp(const void* a, const void* b, size_t sz)
 {
-	int retVal;
-	size_t i;
-	int done = 0;
+	// Constant time comparison: always process all bytes, no data dependent branches
 	const uint8_t* ptrA = (const uint8_t*)a;
 	const uint8_t* ptrB = (const uint8_t*)b;
-	for (i=0; i < sz; i++) {
-		if (ptrA[i] == ptrB[i]) {
-			if (done > 0) {
-				done = 1;
-			} else {
-				done = 0;
-			}
-		}	else {
-			if (done > 0) {
-				done = 2;
-			} else {
-				done = 3;
-			}
-		}
+	uint8_t diff = 0;
+	for (size_t i = 0; i < sz; i++) {
+		diff |= (uint8_t)(ptrA[i] ^ ptrB[i]);
 	}
-	if (done > 0) {
-		retVal = -1;
-	} else {
-		retVal = 0;
-	}
-	return retVal;
+	return (diff != 0u) ? -1 : 0;
 }
 
 #if defined(MY_SIGNING_FEATURE)
