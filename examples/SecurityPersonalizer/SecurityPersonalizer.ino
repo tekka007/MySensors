@@ -364,13 +364,13 @@ static void store_keys(void);
 static void print_hex_buffer(uint8_t* data, size_t sz);
 static void print_c_friendly_hex_buffer(uint8_t* data, size_t sz);
 #ifdef STORE_HMAC_KEY
-static bool store_hmac_key_data(uint8_t* data, size_t sz);
+static bool store_hmac_key_data(uint8_t* data);
 #endif
 #ifdef STORE_AES_KEY
-static bool store_aes_key_data(uint8_t* data, size_t sz);
+static bool store_aes_key_data(uint8_t* data);
 #endif
 #ifdef STORE_SOFT_SERIAL
-static bool store_soft_serial_data(uint8_t* data, size_t sz);
+static bool store_soft_serial_data(uint8_t* data);
 #endif
 #ifndef USE_SOFT_SIGNING
 static void init_atsha204a_state(void);
@@ -482,6 +482,21 @@ void loop()
 }
 
 /** @brief Print a notice and halt the execution */
+#if defined(STORE_HMAC_KEY) || defined(STORE_AES_KEY)
+// An all 0x00 key is the unedited default of MY_HMAC_KEY/MY_AES_KEY, an all 0xFF key the result of
+// a failed key generation: storing either would make signing/encryption use a publicly known key
+static bool is_weak_key(const uint8_t* key, size_t sz)
+{
+	bool allZero = true;
+	bool allOnes = true;
+	for (size_t i = 0; i < sz; i++) {
+		allZero &= (key[i] == 0x00);
+		allOnes &= (key[i] == 0xFF);
+	}
+	return allZero || allOnes;
+}
+#endif
+
 static void halt(bool success)
 {
 	Serial.println();
@@ -705,6 +720,9 @@ static void write_eeprom_checksum(void)
 /** @brief Store keys depending on configuration */
 static void store_keys(void)
 {
+#if defined(STORE_HMAC_KEY) || defined(STORE_AES_KEY)
+	bool weakKey = false;
+#endif
 #if defined(STORE_HMAC_KEY) || defined(STORE_AES_KEY) || defined(STORE_SOFT_SERIAL)
 	Serial.println(
 	    F("+------------------------------------------------------------------------------------+"));
@@ -719,7 +737,11 @@ static void store_keys(void)
 #endif
 #ifdef STORE_HMAC_KEY
 	Serial.print(F("| HMAC   | "));
-	if (!store_hmac_key_data(user_hmac_key)) {
+	if (is_weak_key(user_hmac_key, sizeof(user_hmac_key))) {
+		// set MY_HMAC_KEY to the key printed when running with GENERATE_KEYS_xxx
+		Serial.print(F("WEAK!  | "));
+		weakKey = true;
+	} else if (!store_hmac_key_data(user_hmac_key)) {
 		Serial.print(F("FAILED | "));
 	} else {
 		Serial.print(F("OK     | "));
@@ -729,7 +751,11 @@ static void store_keys(void)
 #endif
 #ifdef STORE_AES_KEY
 	Serial.print(F("| AES    | "));
-	if (!store_aes_key_data(user_aes_key)) {
+	if (is_weak_key(user_aes_key, sizeof(user_aes_key))) {
+		// set MY_AES_KEY to the key printed when running with GENERATE_KEYS_xxx
+		Serial.print(F("WEAK!  | "));
+		weakKey = true;
+	} else if (!store_aes_key_data(user_aes_key)) {
 		Serial.print(F("FAILED | "));
 	} else {
 		Serial.print(F("OK     | "));
@@ -758,6 +784,14 @@ static void store_keys(void)
 	Serial.println(
 	    F("+--------+--------+------------------------------------------------------------------+"));
 	Serial.println();
+#endif
+#if defined(STORE_HMAC_KEY) || defined(STORE_AES_KEY)
+	if (weakKey) {
+		Serial.println(
+		    F("Refusing to store an all 0x00/0xFF key. Run with GENERATE_KEYS_xxx first and copy"));
+		Serial.println(F("the generated keys to MY_HMAC_KEY/MY_AES_KEY."));
+		halt(false);
+	}
 #endif
 }
 
