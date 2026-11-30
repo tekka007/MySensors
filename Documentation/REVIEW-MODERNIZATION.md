@@ -193,7 +193,13 @@ Numbers are line counts of `.c/.cpp/.h/.ino/.S` files at the time of the review.
    install rules, out-of-tree builds and sanitizer builds for free. Provide a systemd unit with
    `User=`, `ProtectSystem=` and a dedicated group for the serial/SPI devices instead of
    running `mysgw` as root.
-5. **Arduino platform support.** `library.properties` declares `architectures=*`, but only nine
+5. **New ArduinoCore-API cores.** STM32duino 3.x and the official Arduino megaAVR core (Nano
+   Every) moved to the ArduinoCore-API: `attachInterrupt()` takes a `PinStatus`, `ltoa()`/
+   `ultoa()` are gone (used by `MyMessage::getString()`), and `avr/pgmspace.h` moved
+   (`hal/crypto/generic/drivers/AES/AES_config.h`). The library currently builds only with
+   STM32duino 2.x and megaTinyCore. Supporting both needs a small compatibility layer (own
+   integer formatting, mode conversion for `attachInterrupt`).
+6. **Arduino platform support.** `library.properties` declares `architectures=*`, but only nine
    platforms are supported (anything else hits `#error`). List them explicitly so the IDE
    shows compatibility correctly.
 
@@ -262,15 +268,20 @@ Numbers are line counts of `.c/.cpp/.h/.ino/.S` files at the time of the review.
 ## Residual risks of the fixes in #2
 
 - Nothing was run on real hardware (radios, ATSHA204A, OTA, sleep). The test sketches were
-  compiled for AVR (ATmega328P) and the Linux gateway in several configurations; SAMD, ESP,
-  nRF5 and STM32 builds were not checked. Test on real nodes before merging, in particular
-  SX126x (new variant default and power clamp) and ATSHA204A signing.
+  compiled for every supported platform (AVR, megaTinyCore, SAMD, ESP8266, ESP32, nRF52,
+  STM32 with STM32duino 2.12, Teensy 3.2, ASR6501) and the Linux gateway in several
+  configurations. Test on real nodes before merging, in particular SX126x (new variant
+  default, power clamp and 14 dBm default maximum) and ATSHA204A signing.
+- ASR650x (CubeCell) seeds its PRNG from the chip ID and start-up timing only; soft signing
+  nonces on that platform are weak. Using the SX1262's RNG through the radio driver would fix
+  it.
 - Not reviewed: vendored libraries (PJON, TinyGSM, PubSubClient, AltSoftSerial, SPIFlash,
   extEEPROM, NVM, I2CEeprom, bcm2835, the generic AES library, DigitalIO/DigitalWriteFast and
   the old RFM69 driver). All other code was reviewed.
 - Behaviour changes:
   - SX126x: `MY_SX126x_VARIANT` defaults to 2 (SX1262) as documented, and transmit power is
-    clamped to `MY_SX126x_MIN/MAX_POWER_LEVEL_DBM`; frames with CRC errors are dropped.
+    clamped to `MY_SX126x_MIN/MAX_POWER_LEVEL_DBM` (default maximum now 14 dBm); frames with
+    CRC errors are dropped.
   - Linux: `millis()` is monotonic and starts at 0.
   - SecurityPersonalizer halts instead of storing an all-0x00/0xFF key.
   - Multi-messages are only unpacked for `C_SET` messages.
