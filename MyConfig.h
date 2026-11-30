@@ -1292,12 +1292,13 @@
 
 /**
  * @def MY_SX126x_MAX_POWER_LEVEL_DBM
- * @brief Sets the maximum allowable output power level. Default: 20dBm (100mW)
+ * @brief Sets the maximum allowable output power level. Default: 14dBm (25mW)
  *
- * Please check local regulations! For example, 868MHz in the EU is typically limited to 14dBm.
+ * The default matches the typical limit for 868MHz in the EU. Please check local regulations
+ * before raising it (the SX1262 supports up to 22dBm, the SX1261 up to 14dBm).
  */
 #ifndef MY_SX126x_MAX_POWER_LEVEL_DBM
-#define MY_SX126x_MAX_POWER_LEVEL_DBM (20)
+#define MY_SX126x_MAX_POWER_LEVEL_DBM (14)
 #endif
 
 /**
