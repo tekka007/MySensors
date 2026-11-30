@@ -452,7 +452,7 @@ var match = [
 	{ re: "NM:EEPR:LOAD i=(\\d+) v=(\\d+)", d: "Read from EEPROM at position <b>$1</b> the value <b>$2</b>" },
 	{ re: "NM:EEPR:SAVE i=(\\d+) v=(\\d+)", d: "Wrote to EEPROM at position <b>$1</b> the value <b>$2</b>" },
 	{ re: "NM:EEPR:(\\w+)\\((\\d+)\\):LOAD", d: "Restoring from EEPROM the value of <b>child $2</b> of sensor <b>$1</b>" },
-	{ re: "NM:EEPR:(\\w+)\\((\\d+)\\):SAVE", d: "Saving to EEPROM the value of <b>child $2</b> of sensor <b>$1</b" },
+	{ re: "NM:EEPR:(\\w+)\\((\\d+)\\):SAVE", d: "Saving to EEPROM the value of <b>child $2</b> of sensor <b>$1</b>" },
 	{ re: "NM:SENS:([^:]+):(.+)", d: "Sensor <b>$1</b>: $2" },
 	{ re: "!NM:SENS:([^:]+):(.+)", d: "Error in sensor <b>$1</b>: <b style='color:red'>$2</b>" },
 ];
@@ -465,6 +465,28 @@ for (var i=0, len=match.length;i<len; i++) {
 }
 
 var stripPrefix = new RegExp("^" + rprefix + "(.*)");
+
+// All table cells are rendered with v-html (descriptions contain <b> markup), so everything that
+// originates from the log (payloads come from remote nodes, the log can come from the ?log= URL
+// parameter) must be HTML-escaped before it is inserted.
+function escapeHtml(text) {
+	if (text === undefined || text === null) {
+		return "";
+	}
+	return String(text).replace(/[&<>"']/g, function(c) {
+		return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+	});
+}
+
+// String.replace() with a template ("... <b>$1</b>"), but with the captured groups HTML-escaped
+function replaceEscaped(text, re, template) {
+	return text.replace(re, function() {
+		var groups = arguments;
+		return template.replace(/\$(\d)/g, function(m, n) {
+			return escapeHtml(groups[parseInt(n, 10)]);
+		});
+	});
+}
 
 function getQueryVariable(variable)
 {
@@ -553,7 +575,7 @@ new Vue({
 			for (var i=0, len=match.length;!found &&  i<len; i++) {
 				var r = match[i];
 				if (r.re.test(msg)) {
-					msg = msg.replace(r.re, r.d);
+					msg = replaceEscaped(msg, r.re, r.d);
 					// lookup and replace numerical constants with their symbols
 					msg = msg.replace(/{command:(\d+)}/g, function(match, m1) { return types.command[m1] });
 					msg = msg.replace(/{pt:(\d+)}/g, function(match, m1) { return types.payloadtype[m1] });
@@ -572,7 +594,7 @@ new Vue({
 				if (p.length !== 6) {
 					// probably not serial protocol, maybe debug log?
 					var desc = self.decodeLog(r);
-					return ["","","","",desc?"":"Unknown", r,  desc];
+					return ["","","","",desc?"":"Unknown", escapeHtml(r),  desc];
 				}
 				var sel = self.selector(p[2]);
 				var desc = "";
@@ -582,12 +604,12 @@ new Vue({
 				}
 				var node = stripPrefix.exec(p[0]);
 				return  [
-					node[1],
-					p[1],
-					types.command[p[2]],
+					escapeHtml(node ? node[1] : p[0]),
+					escapeHtml(p[1]),
+					escapeHtml(types.command[p[2]]),
 					p[3]=="1"?"true":"false",
-					types[sel][p[4]],
-					p[5],
+					escapeHtml(sel ? types[sel][p[4]] : undefined),
+					escapeHtml(p[5]),
 					desc
 				];
 			});
