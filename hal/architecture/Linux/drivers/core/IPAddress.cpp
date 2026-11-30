@@ -104,7 +104,8 @@ bool IPAddress::operator==(const uint8_t* addr) const
 std::string IPAddress::toString()
 {
 	char szRet[16];
-	sprintf(szRet,"%u.%u.%u.%u", _address.bytes[0], _address.bytes[1], _address.bytes[2],
-	        _address.bytes[3]);
+	snprintf(szRet, sizeof(szRet), "%u.%u.%u.%u", _address.bytes[0], _address.bytes[1],
+	         _address.bytes[2],
+	         _address.bytes[3]);
 	return std::string(szRet);
 }
