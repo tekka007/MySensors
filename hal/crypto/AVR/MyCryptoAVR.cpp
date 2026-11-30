@@ -42,16 +42,17 @@ void AES128CBCInit(const uint8_t *key)
 	AES_init_ctx(&aes_ctx, key);
 }
 
+// Only full 16 byte blocks are processed (AES_CBC_*_buffer would run past a partial block)
 void AES128CBCEncrypt(uint8_t *iv, uint8_t *buffer, const size_t dataLength)
 {
 	AES_ctx_set_iv(&aes_ctx, iv);
-	AES_CBC_encrypt_buffer(&aes_ctx, buffer, dataLength);
+	AES_CBC_encrypt_buffer(&aes_ctx, buffer, dataLength & ~(size_t)(AES_BLOCKLEN - 1));
 }
 
 void AES128CBCDecrypt(uint8_t *iv, uint8_t *buffer, const size_t dataLength)
 {
 	AES_ctx_set_iv(&aes_ctx, iv);
-	AES_CBC_decrypt_buffer(&aes_ctx, buffer, dataLength);
+	AES_CBC_decrypt_buffer(&aes_ctx, buffer, dataLength & ~(size_t)(AES_BLOCKLEN - 1));
 }
 
 

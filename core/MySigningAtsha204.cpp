@@ -52,9 +52,9 @@ static const whitelist_entry_t _signing_whitelist[] = MY_SIGNING_NODE_WHITELISTI
 
 static bool init_ok = false;
 
-static void signerCalculateSignature(MyMessage &msg, bool signing);
-static uint8_t* signerAtsha204AHmac(const uint8_t* nonce, const uint8_t* data);
-static uint8_t* signerSha256(const uint8_t* data, size_t sz);
+static bool signerCalculateSignature(MyMessage &msg, bool signing);
+static bool signerAtsha204AHmac(const uint8_t* nonce, const uint8_t* data);
+static bool signerSha256(const uint8_t* data, size_t sz);
 
 bool signerAtsha204Init(void)
 {
@@ -125,8 +125,10 @@ bool signerAtsha204GetNonce(MyMessage &msg)
 	for (int i = 0; i < 32; i++) {
 		_signing_verifying_nonce[i] = _signing_rx_buffer[SHA204_BUFFER_POS_DATA+i] ^ (hwMillis()&0xFF);
 	}
-	(void)memcpy((void *)_signing_verifying_nonce, (const void *)signerSha256(_signing_verifying_nonce,
-	             32),
+	if (!signerSha256(_signing_verifying_nonce, 32)) {
+		return false;
+	}
+	(void)memcpy((void *)_signing_verifying_nonce, (const void *)_signing_hmac,
 	             min((uint8_t)MAX_PAYLOAD_SIZE, 32u));
 
 	// We just idle the chip now since we expect to use it soon when the signed message arrives
@@ -170,7 +172,11 @@ bool signerAtsha204SignMsg(MyMessage &msg)
 
 	// Calculate signature of message
 	msg.setSigned(true); // make sure signing flag is set before signature is calculated
-	signerCalculateSignature(msg, true);
+	if (!signerCalculateSignature(msg, true)) {
+		SIGN_DEBUG(PSTR("!SGN:BND:SIG,HMAC FAIL\n")); // ATSHA204A did not calculate the signature
+		atsha204_sleep();
+		return false;
+	}
 
 #if defined(MY_SIGNING_NODE_WHITELISTING)
 	if (DO_WHITELIST(msg.destination)) {
@@ -179,8 +185,11 @@ bool signerAtsha204SignMsg(MyMessage &msg)
 		memcpy(_signing_signing_nonce, _signing_hmac, 32);
 		_signing_signing_nonce[32] = msg.getSender();
 		memcpy(&_signing_signing_nonce[33], _signing_node_serial_info, 9);
-		// We can 'void' sha256 because the hash is already put in the correct place
-		(void)signerSha256(_signing_signing_nonce, 32+1+9);
+		// The hash is put in the correct place (_signing_hmac)
+		if (!signerSha256(_signing_signing_nonce, 32+1+9)) {
+			atsha204_sleep();
+			return false;
+		}
 		SIGN_DEBUG(PSTR("SGN:BND:SIG WHI,ID=%" PRIu8 "\n"), msg.getSender());
 #ifdef MY_DEBUG_VERBOSE_SIGNING
 		hwDebugBuf2Str(_signing_node_serial_info, 9);
@@ -228,7 +237,12 @@ bool signerAtsha204VerifyMsg(MyMessage &msg)
 			return false;
 		}
 
-		signerCalculateSignature(msg, false); // Get signature of message
+		// Get signature of message, fail closed if the ATSHA204A did not calculate it
+		if (!signerCalculateSignature(msg, false)) {
+			SIGN_DEBUG(PSTR("!SGN:BND:VER,HMAC FAIL\n"));
+			atsha204_sleep();
+			return false;
+		}
 
 #ifdef MY_SIGNING_NODE_WHITELISTING
 		// Look up the senders nodeId in our whitelist and salt the signature with that data
@@ -239,8 +253,11 @@ bool signerAtsha204VerifyMsg(MyMessage &msg)
 				memcpy(_signing_verifying_nonce, _signing_hmac, 32);
 				_signing_verifying_nonce[32] = msg.getSender();
 				memcpy(&_signing_verifying_nonce[33], _signing_whitelist[j].serial, 9);
-				// We can 'void' sha256 because the hash is already put in the correct place
-				(void)signerSha256(_signing_verifying_nonce, 32+1+9);
+				// The hash is put in the correct place (_signing_hmac)
+				if (!signerSha256(_signing_verifying_nonce, 32+1+9)) {
+					atsha204_sleep();
+					return false;
+				}
 				SIGN_DEBUG(PSTR("SGN:BND:VER WHI,ID=%" PRIu8 "\n"), msg.getSender());
 #ifdef MY_DEBUG_VERBOSE_SIGNING
 				hwDebugBuf2Str(_signing_whitelist[j].serial, 9);
@@ -274,9 +291,10 @@ bool signerAtsha204VerifyMsg(MyMessage &msg)
 }
 
 // Helper to calculate signature of msg (returned in _signing_rx_buffer[SHA204_BUFFER_POS_DATA])
-// (=_signing_hmac)
-static void signerCalculateSignature(MyMessage &msg, bool signing)
+// (=_signing_hmac). Returns false if the ATSHA204A failed to calculate it
+static bool signerCalculateSignature(MyMessage &msg, bool signing)
 {
+	bool result = true;
 	// Signature is calculated on everything expect the first byte in the header
 	uint16_t bytes_left = msg.getLength()+HEADER_SIZE-1;
 	int16_t current_pos = 1-(int16_t)HEADER_SIZE; // Start at the second byte in the header
@@ -294,8 +312,8 @@ static void signerCalculateSignature(MyMessage &msg, bool signing)
 		memset(_signing_temp_message, 0, 32);
 		memcpy(_signing_temp_message, (uint8_t*)&msg.data[current_pos], bytes_to_include);
 
-		// We can 'void' signerAtsha204AHmac because the HMAC is already put in the correct place
-		(void)signerAtsha204AHmac(nonce, _signing_temp_message);
+		// The HMAC is put in the correct place (_signing_hmac)
+		result = signerAtsha204AHmac(nonce, _signing_temp_message) && result;
 		// Purge nonce when used
 		memset(nonce, 0xAA, 32);
 
@@ -312,45 +330,48 @@ static void signerCalculateSignature(MyMessage &msg, bool signing)
 	hwDebugBuf2Str(_signing_hmac, 32);
 	SIGN_DEBUG(PSTR("SGN:BND:HMAC=%s\n"), hwDebugPrintStr);
 #endif
+	return result;
 }
 
 // Helper to calculate a ATSHA204A specific HMAC-SHA256 using provided 32 byte nonce and data
 // (zero padded to 32 bytes)
-// The pointer to the HMAC is returned, but the HMAC is also stored in
-// _signing_rx_buffer[SHA204_BUFFER_POS_DATA] (=_signing_hmac)
-static uint8_t* signerAtsha204AHmac(const uint8_t* nonce, const uint8_t* data)
+// The HMAC is stored in _signing_rx_buffer[SHA204_BUFFER_POS_DATA] (=_signing_hmac)
+// Returns false if any ATSHA204A command failed (the buffer content is then undefined)
+static bool signerAtsha204AHmac(const uint8_t* nonce, const uint8_t* data)
 {
+	bool result;
 	// Program the data to sign into the ATSHA204
-	(void)atsha204_execute(SHA204_WRITE, SHA204_ZONE_DATA | SHA204_ZONE_COUNT_FLAG, 8 << 3, 32,
-	                       (uint8_t*)data,
-	                       WRITE_COUNT_LONG, _signing_tx_buffer, WRITE_RSP_SIZE, _signing_rx_buffer);
+	result = atsha204_execute(SHA204_WRITE, SHA204_ZONE_DATA | SHA204_ZONE_COUNT_FLAG, 8 << 3, 32,
+	                          (uint8_t*)data,
+	                          WRITE_COUNT_LONG, _signing_tx_buffer, WRITE_RSP_SIZE, _signing_rx_buffer) == SHA204_SUCCESS;
 
 	// Program the nonce to use for the signature (has to be done just before GENDIG
 	// due to chip limitations)
-	(void)atsha204_execute(SHA204_NONCE, NONCE_MODE_PASSTHROUGH, 0, 32, (uint8_t*)nonce,
-	                       NONCE_COUNT_LONG, _signing_tx_buffer, NONCE_RSP_SIZE_SHORT,
-	                       _signing_rx_buffer);
+	result = result && atsha204_execute(SHA204_NONCE, NONCE_MODE_PASSTHROUGH, 0, 32, (uint8_t*)nonce,
+	                                    NONCE_COUNT_LONG, _signing_tx_buffer, NONCE_RSP_SIZE_SHORT,
+	                                    _signing_rx_buffer) == SHA204_SUCCESS;
 
 	// Generate digest of data and nonce
-	(void)atsha204_execute(SHA204_GENDIG, GENDIG_ZONE_DATA, 8, 0, NULL,
-	                       GENDIG_COUNT_DATA, _signing_tx_buffer, GENDIG_RSP_SIZE,
-	                       _signing_rx_buffer);
+	result = result && atsha204_execute(SHA204_GENDIG, GENDIG_ZONE_DATA, 8, 0, NULL,
+	                                    GENDIG_COUNT_DATA, _signing_tx_buffer, GENDIG_RSP_SIZE,
+	                                    _signing_rx_buffer) == SHA204_SUCCESS;
 
 	// Calculate HMAC of message+nonce digest and secret key
-	(void)atsha204_execute(SHA204_HMAC, HMAC_MODE_SOURCE_FLAG_MATCH, 0, 0, NULL,
-	                       HMAC_COUNT, _signing_tx_buffer, HMAC_RSP_SIZE, _signing_rx_buffer);
-	return &_signing_rx_buffer[SHA204_BUFFER_POS_DATA];
+	result = result && atsha204_execute(SHA204_HMAC, HMAC_MODE_SOURCE_FLAG_MATCH, 0, 0, NULL,
+	                                    HMAC_COUNT, _signing_tx_buffer, HMAC_RSP_SIZE, _signing_rx_buffer) == SHA204_SUCCESS;
+	return result;
 }
 
-// Helper to calculate a generic SHA256 digest of provided buffer (only supports one block)
-// The pointer to the hash is returned, but the hash is also stored in
-// _signing_rx_buffer[SHA204_BUFFER_POS_DATA])
-static uint8_t* signerSha256(const uint8_t* data, size_t sz)
+// Helper to calculate a generic SHA256 digest of provided buffer (only supports one block, sz <= 55)
+// The hash is stored in _signing_rx_buffer[SHA204_BUFFER_POS_DATA] (=_signing_hmac)
+// Returns false if any ATSHA204A command failed
+static bool signerSha256(const uint8_t* data, size_t sz)
 {
+	bool result;
 	// Initiate SHA256 calculator
-	(void)atsha204_execute(SHA204_SHA, SHA_INIT, 0, 0, NULL,
-	                       SHA_COUNT_SHORT, _signing_tx_buffer, SHA_RSP_SIZE_SHORT,
-	                       _signing_rx_buffer);
+	result = atsha204_execute(SHA204_SHA, SHA_INIT, 0, 0, NULL,
+	                          SHA_COUNT_SHORT, _signing_tx_buffer, SHA_RSP_SIZE_SHORT,
+	                          _signing_rx_buffer) == SHA204_SUCCESS;
 
 	// Calculate a hash
 	memset(_signing_temp_message, 0x00, SHA_MSG_SIZE);
@@ -359,8 +380,8 @@ static uint8_t* signerSha256(const uint8_t* data, size_t sz)
 	// Write length data to the last bytes
 	_signing_temp_message[SHA_MSG_SIZE-2] = (sz >> 5);
 	_signing_temp_message[SHA_MSG_SIZE-1] = (sz << 3);
-	(void)atsha204_execute(SHA204_SHA, SHA_CALC, 0, SHA_MSG_SIZE, _signing_temp_message,
-	                       SHA_COUNT_LONG, _signing_tx_buffer, SHA_RSP_SIZE_LONG, _signing_rx_buffer);
-	return &_signing_rx_buffer[SHA204_BUFFER_POS_DATA];
+	result = result && atsha204_execute(SHA204_SHA, SHA_CALC, 0, SHA_MSG_SIZE, _signing_temp_message,
+	                                    SHA_COUNT_LONG, _signing_tx_buffer, SHA_RSP_SIZE_LONG, _signing_rx_buffer) == SHA204_SUCCESS;
+	return result;
 }
 #endif //MY_SIGNING_ATSHA204
