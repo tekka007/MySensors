@@ -212,6 +212,15 @@ Numbers are line counts of `.c/.cpp/.h/.ino/.S` files at the time of the review.
 4. **Controller-side inputs.** The serial/Ethernet/MQTT parsers are now bounded, but there is
    no authentication on the Ethernet gateway port. Document binding to localhost/VPN, or add
    an optional shared secret / TLS for the Linux gateway.
+5. **Linux service runs as root.** `initscripts/mysgw.systemd` starts `mysgw` as root without
+   any sandboxing. Hardening it needs the default paths moved first: the config and EEPROM
+   file are written to `/etc` and the log file/pipe to `/tmp`, so `ProtectSystem=` or
+   `PrivateTmp=` would break existing installs. Move them to `/var/lib/mysensors` and
+   `/run/mysensors`, then add `User=`, `NoNewPrivileges=`, `ProtectSystem=strict` and device
+   access through a group. `Requires=network.target` should be
+   `Wants=/After=network-online.target`.
+6. **Logparser third-party scripts.** `Logparser/logparser.html` loads Vue and Underscore from a
+   CDN without Subresource Integrity (`integrity=` hashes); add them, or vendor the two files.
 
 ## 8. Tests, CI and tooling
 
@@ -252,11 +261,18 @@ Numbers are line counts of `.c/.cpp/.h/.ino/.S` files at the time of the review.
 
 ## Residual risks of the fixes in #2
 
-- The radio transport, signing, encryption and OTA fixes were compiled and reviewed but not
-  run on hardware, and no Arduino/AVR build was done. Test them on real nodes before merging.
-- Not reviewed in depth: the vendored PJON, TinyGSM, PubSubClient and BCM code, most radio
-  drivers apart from their receive and retry paths, and the per-architecture sleep code.
+- Nothing was run on real hardware (radios, ATSHA204A, OTA, sleep). The test sketches were
+  compiled for AVR (ATmega328P) and the Linux gateway in several configurations; SAMD, ESP,
+  nRF5 and STM32 builds were not checked. Test on real nodes before merging, in particular
+  SX126x (new variant default and power clamp) and ATSHA204A signing.
+- Not reviewed: vendored libraries (PJON, TinyGSM, PubSubClient, AltSoftSerial, SPIFlash,
+  extEEPROM, NVM, I2CEeprom, bcm2835, the generic AES library, DigitalIO/DigitalWriteFast and
+  the old RFM69 driver). All other code was reviewed.
 - Behaviour changes:
+  - SX126x: `MY_SX126x_VARIANT` defaults to 2 (SX1262) as documented, and transmit power is
+    clamped to `MY_SX126x_MIN/MAX_POWER_LEVEL_DBM`; frames with CRC errors are dropped.
+  - Linux: `millis()` is monotonic and starts at 0.
+  - SecurityPersonalizer halts instead of storing an all-0x00/0xFF key.
   - Multi-messages are only unpacked for `C_SET` messages.
   - OTA images larger than the erased flash area (or 64K) are rejected.
   - The Linux client binds to an ephemeral source port.
