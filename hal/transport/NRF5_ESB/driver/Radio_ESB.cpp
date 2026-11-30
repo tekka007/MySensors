@@ -301,9 +301,14 @@ static uint8_t NRF5_ESB_readMessage(void *data)
 	NRF5_ESB_Packet *buffer = rx_circular_buffer.getBack();
 	// Nothing to read?
 	if (buffer != NULL) {
-		// copy content
-		memcpy(data, buffer->data, buffer->len);
+		// The length field (6 bits) holds the received value, the payload is truncated at
+		// MAXLEN by the radio: never copy more than the packet buffer holds
 		ret = buffer->len;
+		if (ret > sizeof(buffer->data)) {
+			ret = sizeof(buffer->data);
+		}
+		// copy content
+		memcpy(data, buffer->data, ret);
 		rssi_rx = 0-buffer->rssi;
 
 		// Debug message

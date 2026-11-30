@@ -67,6 +67,10 @@ LOCAL uint8_t RFM95_spiMultiByteTransfer(const uint8_t cmd, uint8_t *buf, uint8_
 #if defined(__linux__)
 	uint8_t *prx = RFM95_spi_rxbuff;
 	uint8_t *ptx = RFM95_spi_txbuff;
+	if (len > sizeof(RFM95_spi_txbuff) - 1u) {
+		// never exceed the SPI buffers (max packet len + command byte)
+		len = sizeof(RFM95_spi_txbuff) - 1u;
+	}
 	uint8_t size = len + 1; // Add register value to transmit buffer
 
 	*ptx++ = cmd;

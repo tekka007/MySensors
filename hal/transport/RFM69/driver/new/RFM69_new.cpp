@@ -86,6 +86,10 @@ LOCAL uint8_t RFM69_spiMultiByteTransfer(const uint8_t cmd, uint8_t *buf, uint8_
 #if defined(__linux__)
 	uint8_t *prx = RFM69_spi_rxbuff;
 	uint8_t *ptx = RFM69_spi_txbuff;
+	if (len > sizeof(RFM69_spi_txbuff) - 1u) {
+		// never exceed the SPI buffers (max packet len + command byte)
+		len = sizeof(RFM69_spi_txbuff) - 1u;
+	}
 	uint8_t size = len + 1; // Add register value to transmit buffer
 
 	*ptx++ = cmd;
@@ -266,21 +270,25 @@ LOCAL void RFM69_interruptHandling(void)
 			RFM69.currentPacket.header.packetLen = data[1];
 			RFM69.currentPacket.header.recipient = data[2];
 
-			if (RFM69.currentPacket.header.packetLen > RFM69_MAX_PACKET_LEN) {
-				RFM69.currentPacket.header.packetLen = RFM69_MAX_PACKET_LEN;
+			// packetLen excludes the length byte itself: the packet occupies packetLen + 1 bytes
+			// of currentPacket.data[RFM69_MAX_PACKET_LEN] and must contain a full header
+			if (RFM69.currentPacket.header.packetLen > RFM69_MAX_PACKET_LEN - 1u) {
+				RFM69.currentPacket.header.packetLen = RFM69_MAX_PACKET_LEN - 1u;
+			}
+			const bool validLength = (RFM69.currentPacket.header.packetLen >= RFM69_HEADER_LEN - 1u);
+			if (!validLength) {
+				// too short for a header, read what is announced and drop the packet below
+				RFM69.currentPacket.header.packetLen = RFM69_HEADER_LEN - 1u;
 			}
 
 			data[0] = RFM69_REG_FIFO & RFM69_READ_REGISTER;
-			//SPI.transfern(data, RFM69.currentPacket.header.packetLen - 1); //TODO: Wrong packetLen?
 			RFM69_SPI.transfern(data, RFM69.currentPacket.header.packetLen);
 
-			//(void)memcpy((void *)&RFM69.currentPacket.data[2], (void *)&data[1], RFM69.currentPacket.header.packetLen - 2);   //TODO: Wrong packetLen?
 			(void)memcpy((void *)&RFM69.currentPacket.data[2], (void *)&data[1],
 			             RFM69.currentPacket.header.packetLen - 1);
 
-			if (RFM69.currentPacket.header.version >= RFM69_MIN_PACKET_HEADER_VERSION) {
-				RFM69.currentPacket.payloadLen = min(RFM69.currentPacket.header.packetLen - (RFM69_HEADER_LEN - 1),
-				                                     RFM69_MAX_PACKET_LEN);
+			if (validLength && RFM69.currentPacket.header.version >= RFM69_MIN_PACKET_HEADER_VERSION) {
+				RFM69.currentPacket.payloadLen = RFM69.currentPacket.header.packetLen - (RFM69_HEADER_LEN - 1);
 				RFM69.ackReceived = RFM69_getACKReceived(RFM69.currentPacket.header.controlFlags);
 				RFM69.dataReceived = !RFM69.ackReceived;
 			}
@@ -296,10 +304,11 @@ LOCAL void RFM69_interruptHandling(void)
 				if (!readingLength && !headerRead) {
 					// header read
 					headerRead = true;
-					if (RFM69.currentPacket.header.version >= RFM69_MIN_PACKET_HEADER_VERSION) {
-						// read payload
-						readingLength = min(RFM69.currentPacket.header.packetLen - (RFM69_HEADER_LEN - 1),
-						                    RFM69_MAX_PACKET_LEN);
+					if (RFM69.currentPacket.header.version >= RFM69_MIN_PACKET_HEADER_VERSION &&
+					        RFM69.currentPacket.header.packetLen >= RFM69_HEADER_LEN - 1u) {
+						// read payload, never beyond currentPacket.payload[RFM69_MAX_PAYLOAD_LEN]
+						readingLength = min((size_t)(RFM69.currentPacket.header.packetLen - (RFM69_HEADER_LEN - 1)),
+						                    (size_t)RFM69_MAX_PAYLOAD_LEN);
 						// save payload length
 						RFM69.currentPacket.payloadLen = readingLength;
 						RFM69.ackReceived = RFM69_getACKReceived(RFM69.currentPacket.header.controlFlags);

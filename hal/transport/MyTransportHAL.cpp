@@ -247,7 +247,8 @@ int16_t transportHALGetTxPowerPercent(void)
 
 bool transportHALSetTxPowerPercent(const uint8_t powerPercent)
 {
-	bool result = transportSetTxPowerPercent(powerPercent);
+	// drivers map 0..100% linearly to their power range, larger values would exceed or wrap it
+	bool result = transportSetTxPowerPercent(powerPercent > 100u ? 100u : powerPercent);
 	return result;
 }
 
