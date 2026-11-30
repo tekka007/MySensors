@@ -359,7 +359,7 @@ static bool CC1101_sendWithRetry(const uint8_t recipient, const void *buffer,
 			return true;
 		}
 		uint32_t start = hwMillis();
-		while (hwMillis() < start + MY_CC1101_SEND_TIMEOUT_MS) {
+		while (hwMillis() - start < MY_CC1101_SEND_TIMEOUT_MS) {
 			CC1101_handle();
 			if (CC1101.ackReceived) {
 				CC1101.ackReceived = false;

@@ -490,7 +490,7 @@ static bool SX126x_sendWithRetry(const uint8_t recipient, const void *buffer,
 			return true;
 		}
 		uint32_t start = hwMillis();
-		while (hwMillis() < start + SX126x_RETRY_TIMEOUT_MS) {
+		while (hwMillis() - start < SX126x_RETRY_TIMEOUT_MS) {
 			SX126x_handle();
 			if (SX126x.ackReceived) {
 				SX126x.ackReceived = false;
